@@ -1,0 +1,39 @@
+# Dependencies & web build output
+node_modules/
+dist/
+.cache/
+
+# Generated / copied web Stockfish fallback (populated on predev/prebuild from npm)
+public/stockfish/
+
+# Large Android native binaries (rebuild via scripts/build-*-android.ps1)
+android/app/src/main/jniLibs/*/libstockfish.so
+android/app/src/main/jniLibs/*/libfsrs_opt.so
+android/app/src/main/jniLibs/*/liballie.so
+
+# Generated Capacitor sync & Gradle artifacts
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+
+# Rust build artifacts
+native/fsrs-opt/target/
+native/allie-cli/target/
+
+# Android packages & signing keys
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Local env, secrets, screenshots & OS clutter
+.env
+.env.*
+ui.xml
+shot*.png
+.DS_Store
+Thumbs.db

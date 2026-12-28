@@ -1,0 +1,79 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "com.chessapp.fsrs"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.chessapp.fsrs"
+        minSdkVersion rootProject.ext.minSdkVersion
+        versionCode 4
+        versionName "1.3.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+tasks.register('checkStockfishNative') {
+    doLast {
+        def arm64 = file('src/main/jniLibs/arm64-v8a/libstockfish.so')
+        def x64 = file('src/main/jniLibs/x86_64/libstockfish.so')
+        if (!arm64.exists() && !x64.exists()) {
+            logger.warn('[StockfishNative] WARNING: No prebuilt libstockfish.so found under src/main/jniLibs/. App will gracefully fall back to stockfish-19-lite-single Web WASM.')
+        }
+        def optArm64 = file('src/main/jniLibs/arm64-v8a/libfsrs_opt.so')
+        def optX64 = file('src/main/jniLibs/x86_64/libfsrs_opt.so')
+        if (!optArm64.exists() && !optX64.exists()) {
+            logger.warn('[FsrsOptimizer] WARNING: No prebuilt libfsrs_opt.so found under src/main/jniLibs/. Auto-reoptimization will stay inactive.')
+        }
+        def allieArm64 = file('src/main/jniLibs/arm64-v8a/liballie.so')
+        def allieX64 = file('src/main/jniLibs/x86_64/liballie.so')
+        if (!allieArm64.exists() && !allieX64.exists()) {
+            logger.warn('[AllieNative] WARNING: No prebuilt liballie.so found under src/main/jniLibs/. Allie 2.2 mode will be unavailable.')
+        }
+    }
+}
+preBuild.dependsOn('checkStockfishNative')
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
