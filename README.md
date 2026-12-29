@@ -4,6 +4,8 @@ A minimal, dark-mode-only chess tactics & game trainer built with a portable Typ
 
 **Live Web / PWA:** https://ajbianchi.com/baloge/
 
+<p align="center"><img src="docs/demo.webp" alt="Baloge FSRS-7 chess tactics and game trainer demo" width="320" /></p>
+
 ## Features
 - **Puzzle Mode (FSRS-7):** 50,000-puzzle bit-packed CC0 Lichess `LPZ2` pack (`2.2 MiB`), strict binary `Pass` / `Fail` FSRS-7 scheduling (`70%` desired retention), zero hints, and grounded `"Why?"` explanations (instant offline templates + optional BYOK Gemini coach with live board arrows).
 - **Game Mode:** Roll the SVG die for White or Black (`Untimed`, `5+0`, or `10+0`), Elo-matched opponents (`±50` Elo, starting at `600`), no resign / no takebacks, full state & clock persistence across reloads/closures, and silent background Stockfish blunder mining directly into your Puzzle queue.
