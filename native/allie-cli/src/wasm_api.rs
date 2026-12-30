@@ -14,7 +14,7 @@ use crate::model::Engine;
 use crate::pool::Pool;
 use crate::server::Server;
 use crate::weights::Store;
-use crate::{handle_play, Inner};
+use crate::{handle_play, handle_score, Inner};
 
 #[link(wasm_import_module = "env")]
 extern "C" {
@@ -203,6 +203,49 @@ pub extern "C" fn allie_play(req_ptr: *const u8, req_len: usize) -> i32 {
             "thinkTimeSec": think_sec,
             "wdl": wdl
         })),
+        Err(e) => set_result(serde_json::json!({ "ok": false, "error": e })),
+    }
+}
+
+#[derive(Deserialize)]
+struct ScoreReq {
+    moves: Vec<String>,
+    #[serde(rename = "whiteElo")]
+    white_elo: i32,
+    #[serde(rename = "blackElo")]
+    black_elo: i32,
+    candidates: Vec<String>,
+    #[serde(rename = "botSide", default)]
+    bot_side: Option<String>,
+}
+
+#[no_mangle]
+pub extern "C" fn allie_score(req_ptr: *const u8, req_len: usize) -> i32 {
+    let slice = unsafe { std::slice::from_raw_parts(req_ptr, req_len) };
+    let req: ScoreReq = match serde_json::from_slice(slice) {
+        Ok(r) => r,
+        Err(e) => return set_result(serde_json::json!({ "ok": false, "error": format!("bad JSON: {e}") })),
+    };
+
+    let res = STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        let WasmState { inner, cached_game, .. } = &mut *st;
+        let Some(inner) = inner.as_ref() else {
+            return Err("Allie WASM engine not initialized".to_string());
+        };
+        handle_score(
+            inner,
+            cached_game,
+            &req.moves,
+            req.white_elo,
+            req.black_elo,
+            &req.candidates,
+            req.bot_side.as_deref(),
+        )
+    });
+
+    match res {
+        Ok(scores) => set_result(serde_json::json!({ "ok": true, "scores": scores })),
         Err(e) => set_result(serde_json::json!({ "ok": false, "error": e })),
     }
 }

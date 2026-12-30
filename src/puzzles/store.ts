@@ -203,6 +203,36 @@ export async function getAllImportedPuzzles(): Promise<PgnImportBlunderRecord[]>
   return db.getAll('imported_puzzles');
 }
 
+/**
+ * One-time cleanup removing previously mined personal blunders whose best-move position
+ * was already losing (< minBeforeCp), while keeping all healthy blunders and Lichess cards.
+ */
+export async function pruneBadImportedBlunders(minBeforeCp = -75, force = false): Promise<number> {
+  const metaKey = 'pruned_bad_blunders_v1';
+  if (!force) {
+    const already = await getMeta<boolean>(metaKey, false);
+    if (already) return 0;
+  }
+
+  const db = await getStoreDb();
+  const imported = await db.getAll('imported_puzzles');
+  const badIds = imported
+    .filter((p) => !p.missedMate && p.evalBeforeCp < minBeforeCp)
+    .map((p) => p.id);
+
+  if (badIds.length > 0) {
+    const tx = db.transaction(['imported_puzzles', 'fsrs_cards'], 'readwrite');
+    for (const id of badIds) {
+      await tx.objectStore('imported_puzzles').delete(id);
+      await tx.objectStore('fsrs_cards').delete(id);
+    }
+    await tx.done;
+  }
+
+  await setMeta(metaKey, true);
+  return badIds.length;
+}
+
 export async function getAllLogs(): Promise<StoredFsrsLog[]> {
   const db = await getStoreDb();
   return db.getAll('fsrs_logs');
@@ -385,6 +415,7 @@ const ImportedPuzzleSchema = z.object({
   prevOpponentMoveUci: z.string().regex(UCI_RE).optional(),
   solutionMoves: z.array(z.string().regex(UCI_RE)).min(1),
   acceptedFirstMovesUci: z.array(z.string().regex(UCI_RE)).optional(),
+  acceptedMovesByStep: z.array(z.array(z.string().regex(UCI_RE))).optional(),
   evalBeforeCp: z.number().finite(),
   evalAfterCp: z.number().finite(),
   winPctDrop: z.number().finite().min(0).max(100),

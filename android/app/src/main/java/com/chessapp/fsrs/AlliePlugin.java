@@ -381,6 +381,57 @@ public class AlliePlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void scoreCandidates(PluginCall call) {
+        inferExecutor.execute(() -> {
+            try {
+                JSArray movesArr = call.getArray("moves", new JSArray());
+                int whiteElo = call.getInt("whiteElo", 1400);
+                int blackElo = call.getInt("blackElo", 1400);
+                JSArray candidatesArr = call.getArray("candidates", new JSArray());
+                String botSide = call.getString("botSide", "");
+
+                JSONObject cmd = new JSONObject();
+                cmd.put("cmd", "score");
+                cmd.put("moves", movesArr);
+                cmd.put("whiteElo", whiteElo);
+                cmd.put("blackElo", blackElo);
+                cmd.put("candidates", candidatesArr);
+                if (botSide != null && !botSide.isEmpty()) {
+                    cmd.put("botSide", botSide);
+                }
+
+                String responseLine;
+                synchronized (procLock) {
+                    ensureProcessStartedLocked();
+                    stdinWriter.write(cmd.toString());
+                    stdinWriter.write('\n');
+                    stdinWriter.flush();
+                    responseLine = stdoutReader.readLine();
+                    if (responseLine == null) {
+                        killProcessLocked();
+                        throw new IOException("Allie process closed unexpectedly.");
+                    }
+                }
+
+                JSONObject resp = new JSONObject(responseLine);
+                if (!resp.optBoolean("ok", false)) {
+                    call.reject(resp.optString("error", "Allie scoring failed"));
+                    return;
+                }
+                JSObject out = new JSObject();
+                JSONObject scores = resp.optJSONObject("scores");
+                out.put("scores", scores != null ? scores : new JSONObject());
+                call.resolve(out);
+            } catch (Exception e) {
+                synchronized (procLock) {
+                    killProcessLocked();
+                }
+                call.reject("Allie scoring failed: " + e.getMessage(), e);
+            }
+        });
+    }
+
     private void ensureProcessStartedLocked() throws Exception {
         if (process != null && isProcessAlive(process) && stdinWriter != null && stdoutReader != null) {
             return;

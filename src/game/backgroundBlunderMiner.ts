@@ -7,6 +7,7 @@ import {
   bumpPendingBlunderAttempts,
   deletePendingBlunderGame,
   enqueuePendingBlunderGame,
+  getGameRating,
   listPendingBlunderGames,
   seedImportedBlunder,
 } from '../puzzles/store.ts';
@@ -84,10 +85,12 @@ export class BackgroundBlunderMiner {
         }
         try {
           const lowEngine = this.coordinator.scoped('low');
+          const rating = await getGameRating();
           const result = await analyzePgnForBlunders({
             rawPgn: job.pgn,
             playerColor: job.playerColor,
             engine: lowEngine,
+            playerElo: rating.elo,
           });
           const seededIds: string[] = [];
           const now = new Date();

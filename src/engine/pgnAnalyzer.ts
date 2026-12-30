@@ -1,11 +1,17 @@
-import { Chess } from 'chess.js';
+import { Chess, type Square as ChessSquare } from 'chess.js';
 import {
+  MIN_PUZZLE_BEFORE_CP,
   MISTAKE_DROP,
+  clamp,
   isGarbageTime,
   normalizeMoverEval,
   passesBlunderGate,
   uciScoreToCp,
 } from '../core/evalMath.ts';
+import {
+  pickPreferredHumanMove,
+  selectSoundCandidates,
+} from '../core/humanMoveRanker.ts';
 import { getTerminalState, sanitizePgn } from '../core/sanitizer.ts';
 import {
   type Color,
@@ -14,6 +20,7 @@ import {
   parseUciMove,
   validatePuzzleRecord,
 } from '../core/types.ts';
+import { scoreAllieCandidates } from '../game/allieOpponent.ts';
 import type { EnginePort } from './types.ts';
 
 export interface AnalyzeProgress {
@@ -30,36 +37,10 @@ export interface PgnAnalysisOutput {
 }
 
 const MAX_EXTRACTED_BLUNDERS = 4;
-
-/**
- * Trim PV to odd length (player starts at index 0, player finishes at last even index).
- */
-function trimToOddLegalPv(fen: string, pv: UciMove[], maxPlies = 5): UciMove[] {
-  const result: UciMove[] = [];
-  let chess: Chess;
-  try {
-    chess = new Chess(fen);
-  } catch {
-    return result;
-  }
-  for (let i = 0; i < pv.length && i < maxPlies; i++) {
-    const parsed = parseUciMove(pv[i]);
-    if (!parsed) break;
-    try {
-      chess.move(parsed);
-      result.push(pv[i]);
-    } catch {
-      break;
-    }
-  }
-  if (result.length > 1 && result.length % 2 === 0) {
-    result.pop();
-  }
-  return result;
-}
+const MAX_FORCING_PLIES = 9; // Up to 5 player moves + 4 opponent replies
+const STANDARD_START_FEN_CORE = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 
 function stableBlunderId(fen: string, blunderUci: string): string {
-  // Compact deterministic hash for deduplication on repeated imports
   const src = `${fen}|${blunderUci}`;
   let h = 2166136261;
   for (let i = 0; i < src.length; i++) {
@@ -69,14 +50,198 @@ function stableBlunderId(fen: string, blunderUci: string): string {
   return `pgn_${(h >>> 0).toString(36)}`;
 }
 
+function isStandardStartFen(fen: string): boolean {
+  return fen.trim().split(/\s+/).slice(0, 4).join(' ') === STANDARD_START_FEN_CORE;
+}
+
+function hasPendingCaptureOrCheck(chess: Chess, lastOpponentMoveTo?: string): boolean {
+  if (chess.isCheck()) return true;
+  const mover = chess.turn();
+  const opp = mover === 'w' ? 'b' : 'w';
+  if (lastOpponentMoveTo && chess.isAttacked(lastOpponentMoveTo as ChessSquare, mover)) {
+    const piece = chess.get(lastOpponentMoveTo as ChessSquare);
+    if (piece && piece.color === opp && piece.type !== 'p') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walk a verified forcing line starting from the chosen human-preferred first move.
+ * Extends up to MAX_FORCING_PLIES (9) only while the position remains tactically forcing,
+ * recording all sound human moves at each player step in `acceptedMovesByStep`.
+ */
+async function buildVerifiedForcingLine(params: {
+  fenBefore: string;
+  firstMoveUci: UciMove;
+  seedPv: UciMove[];
+  firstStepAccepted: UciMove[];
+  engine: EnginePort;
+  signal?: AbortSignal;
+}): Promise<{
+  solutionMoves: UciMove[];
+  acceptedMovesByStep: UciMove[][];
+  terminalFen: string;
+  terminalIsCheckmate: boolean;
+}> {
+  const { fenBefore, firstMoveUci, seedPv, firstStepAccepted, engine, signal } = params;
+  const chess = new Chess(fenBefore);
+  const firstParsed = parseUciMove(firstMoveUci);
+  if (!firstParsed) {
+    return {
+      solutionMoves: [],
+      acceptedMovesByStep: [],
+      terminalFen: fenBefore,
+      terminalIsCheckmate: false,
+    };
+  }
+
+  chess.move(firstParsed);
+  const solutionMoves: UciMove[] = [firstMoveUci];
+  const acceptedMovesByStep: UciMove[][] = [firstStepAccepted];
+
+  if (chess.isCheckmate() || getTerminalState(chess) !== 'ongoing') {
+    return {
+      solutionMoves,
+      acceptedMovesByStep,
+      terminalFen: chess.fen(),
+      terminalIsCheckmate: chess.isCheckmate(),
+    };
+  }
+
+  const isNative = engine.runtimeName === 'native';
+  const stepDepth = isNative ? 15 : 13;
+  const stepTimeMs = isNative ? 1400 : 1200;
+
+  let pvCursor = seedPv[0] === firstMoveUci ? seedPv : [firstMoveUci];
+  let pvIndex = 1;
+
+  while (solutionMoves.length + 2 <= MAX_FORCING_PLIES) {
+    if (signal?.aborted) break;
+
+    // 1. Determine opponent's best reply (prefer seedPv if legal, else ask Stockfish)
+    let replyUci: UciMove | null = pvCursor[pvIndex] ?? null;
+    let replyMove = null;
+    if (replyUci) {
+      const rp = parseUciMove(replyUci);
+      if (rp) {
+        try {
+          const probe = new Chess(chess.fen());
+          replyMove = probe.move(rp);
+        } catch {
+          replyUci = null;
+        }
+      } else {
+        replyUci = null;
+      }
+    }
+
+    if (!replyUci) {
+      const oppRes = await engine.analyze({
+        fen: chess.fen(),
+        depth: stepDepth - 1,
+        movetimeMs: 900,
+        multiPv: 1,
+        signal,
+      });
+      replyUci = oppRes.lines[0]?.pv[0] ?? oppRes.bestMove;
+      if (oppRes.lines[0]?.pv) {
+        pvCursor = oppRes.lines[0].pv;
+        pvIndex = 0;
+      }
+    }
+
+    if (!replyUci) break;
+    const replyParsed = parseUciMove(replyUci);
+    if (!replyParsed) break;
+
+    const afterReplyChess = new Chess(chess.fen());
+    try {
+      replyMove = afterReplyChess.move(replyParsed);
+    } catch {
+      break;
+    }
+
+    if (getTerminalState(afterReplyChess) !== 'ongoing') {
+      // Opponent's reply ended the game (stalemate/draw/etc.) — stop before it
+      break;
+    }
+
+    // 2. Analyze the position after opponent's reply to see if the tactic is still forcing
+    const nextRes = await engine.analyze({
+      fen: afterReplyChess.fen(),
+      depth: stepDepth,
+      movetimeMs: stepTimeMs,
+      multiPv: 3,
+      signal,
+    });
+    const nextPv1 = nextRes.lines[0];
+    const nextPv2 = nextRes.lines[1];
+    if (!nextPv1 || nextPv1.pv.length === 0) break;
+
+    const nextPv1Cp = uciScoreToCp(nextPv1.score);
+    const nextPv2Cp = nextPv2 ? uciScoreToCp(nextPv2.score) : undefined;
+    const nextForcedMate = nextPv1.score.type === 'mate' && nextPv1.score.value > 0;
+
+    // Only extend the puzzle if the next ply is genuinely forcing/tactical:
+    // - player is in check or facing an immediate recapture/hanging piece, OR
+    // - forced mate continuation, OR
+    // - clear unique tactical follow-up (pv1 - pv2 >= 120 cp)
+    const forcing =
+      nextForcedMate ||
+      hasPendingCaptureOrCheck(afterReplyChess, replyMove?.to) ||
+      (nextPv2Cp !== undefined && nextPv1Cp - nextPv2Cp >= 120);
+
+    if (!forcing) {
+      break;
+    }
+
+    const nextCandidates = selectSoundCandidates({ lines: nextRes.lines });
+    const nextPreferred = pickPreferredHumanMove({
+      fen: afterReplyChess.fen(),
+      candidates: nextCandidates,
+    });
+    if (!nextPreferred) break;
+
+    const nextPlayerParsed = parseUciMove(nextPreferred.uci);
+    if (!nextPlayerParsed) break;
+
+    try {
+      chess.move(replyParsed);
+      chess.move(nextPlayerParsed);
+    } catch {
+      break;
+    }
+
+    solutionMoves.push(replyUci, nextPreferred.uci);
+    acceptedMovesByStep.push(nextCandidates.map((c) => c.uci));
+
+    pvCursor = nextPreferred.pv;
+    pvIndex = 1;
+
+    if (chess.isCheckmate() || getTerminalState(chess) !== 'ongoing') {
+      break;
+    }
+  }
+
+  return {
+    solutionMoves,
+    acceptedMovesByStep,
+    terminalFen: chess.fen(),
+    terminalIsCheckmate: chess.isCheckmate(),
+  };
+}
+
 export async function analyzePgnForBlunders(params: {
   rawPgn: string;
   playerColor: Color;
   engine: EnginePort;
+  playerElo?: number;
   onProgress?: (progress: AnalyzeProgress) => void;
   signal?: AbortSignal;
 }): Promise<PgnAnalysisOutput> {
-  const { rawPgn, playerColor, engine, onProgress, signal } = params;
+  const { rawPgn, playerColor, engine, playerElo, onProgress, signal } = params;
 
   const sanitized = sanitizePgn(rawPgn);
   if (!sanitized.ok) {
@@ -84,9 +249,9 @@ export async function analyzePgnForBlunders(params: {
   }
 
   const { fens, movesUci, movesSan } = sanitized.data;
+  const standardStart = fens.length > 0 && isStandardStartFen(fens[0]);
   await engine.init();
 
-  // Gather plies where playerColor made a move
   const userPlies: number[] = [];
   for (let i = 0; i < movesUci.length; i++) {
     const turn = fens[i].split(' ')[1];
@@ -113,7 +278,7 @@ export async function analyzePgnForBlunders(params: {
     missedMate: boolean;
   }
 
-  // Pass 1: Fast full-game scan (MultiPV 1, depth 10, movetime 250ms)
+  // Pass 1: Full-game scan (depth 12 / 350ms, skipping already-lost positions < -100 cp)
   const candidates: Candidate[] = [];
   for (let idx = 0; idx < userPlies.length; idx++) {
     if (signal?.aborted) throw new Error('Analysis cancelled');
@@ -131,35 +296,37 @@ export async function analyzePgnForBlunders(params: {
       message: `Scanning move ${idx + 1} of ${userPlies.length}…`,
     });
 
-    // Check terminal state before calling Stockfish
     const chessBefore = new Chess(fenBefore);
     const chessAfter = new Chess(fenAfter);
     if (getTerminalState(chessBefore) !== 'ongoing') continue;
     const afterTerminal = getTerminalState(chessAfter);
-    if (afterTerminal === 'checkmate') continue; // Player checkmated opponent!
+    if (afterTerminal === 'checkmate') continue;
 
     const resBefore = await engine.analyze({
       fen: fenBefore,
-      depth: 10,
-      movetimeMs: 250,
+      depth: 12,
+      movetimeMs: 350,
       multiPv: 1,
+      signal,
     });
     const lineBefore = resBefore.lines[0];
     if (!lineBefore) continue;
 
-    // If user played engine's exact #1 move, skip evaluating fenAfter
+    const beforeCpQuick = uciScoreToCp(lineBefore.score);
+    const beforeMateQuick = lineBefore.score.type === 'mate' && lineBefore.score.value > 0;
+    if (!beforeMateQuick && beforeCpQuick < -100) continue;
     if (lineBefore.pv[0] === playedUci) continue;
 
-    // Handle draw terminal states cleanly without calling Stockfish on fenAfter
     const rawAfterScore =
       afterTerminal !== 'ongoing'
         ? { type: 'cp' as const, value: 0 }
         : (
             await engine.analyze({
               fen: fenAfter,
-              depth: 10,
-              movetimeMs: 250,
+              depth: 12,
+              movetimeMs: 350,
               multiPv: 1,
+              signal,
             })
           ).lines[0]?.score;
 
@@ -185,12 +352,17 @@ export async function analyzePgnForBlunders(params: {
     }
   }
 
-  // Sort worst first and deep-verify top 2–4 turning points in Pass 2
   candidates.sort((a, b) => {
     if (a.missedMate !== b.missedMate) return a.missedMate ? -1 : 1;
     return b.winPctDrop - a.winPctDrop;
   });
   const topCandidates = candidates.slice(0, MAX_EXTRACTED_BLUNDERS);
+
+  const isNative = engine.runtimeName === 'native';
+  const pass2Depth = isNative ? 18 : 16;
+  const pass2TimeMs = isNative ? 4500 : 4000;
+  const pass2AfterDepth = isNative ? 16 : 14;
+  const targetHumanElo = clamp((playerElo ?? 1100) + 300, 1400, 2200);
 
   const blunders: PgnImportBlunderRecord[] = [];
   for (let idx = 0; idx < topCandidates.length; idx++) {
@@ -206,12 +378,13 @@ export async function analyzePgnForBlunders(params: {
 
     const deepBefore = await engine.analyze({
       fen: c.fenBefore,
-      depth: 14,
-      movetimeMs: 2500,
-      multiPv: 3,
+      depth: pass2Depth,
+      movetimeMs: pass2TimeMs,
+      multiPv: 5,
+      signal,
     });
     const pv1 = deepBefore.lines[0];
-    const pv2 = deepBefore.lines[1]; // Guarded: may be undefined if only 1 legal move
+    const pv2 = deepBefore.lines[1];
     if (!pv1 || pv1.pv.length === 0) continue;
 
     const chessAfter = new Chess(c.fenAfter);
@@ -222,9 +395,10 @@ export async function analyzePgnForBlunders(params: {
         : (
             await engine.analyze({
               fen: c.fenAfter,
-              depth: 14,
+              depth: pass2AfterDepth,
               movetimeMs: 2500,
               multiPv: 1,
+              signal,
             })
           ).lines[0]?.score;
     if (!rawAfterDeep) continue;
@@ -247,17 +421,65 @@ export async function analyzePgnForBlunders(params: {
       continue;
     }
 
-    const solutionMoves = trimToOddLegalPv(c.fenBefore, pv1.pv, 5);
-    if (solutionMoves.length === 0) continue;
-    if (solutionMoves[0] === c.playedUci) continue;
+    const soundCandidates = selectSoundCandidates({
+      lines: deepBefore.lines,
+      excludedUci: c.playedUci,
+      evalAfterCp: norm.evalAfterCp,
+    });
+    if (soundCandidates.length === 0) continue;
 
-    const acceptedFirstMovesUci: UciMove[] = [solutionMoves[0]];
-    for (const altLine of deepBefore.lines.slice(1)) {
-      const altCp = uciScoreToCp(altLine.score);
-      const altMate = altLine.score.type === 'mate' && altLine.score.value > 0;
-      const altFirst = altLine.pv[0];
-      if (altFirst && altFirst !== c.playedUci && (altCp >= 300 || altMate)) {
-        acceptedFirstMovesUci.push(altFirst);
+    // Query Allie 2.2 human move log-probabilities if installed (silently returns null otherwise)
+    let allieLogProbs: Record<string, number> | null = null;
+    if (standardStart && soundCandidates.length > 1) {
+      allieLogProbs = await scoreAllieCandidates({
+        movesUci: movesUci.slice(0, c.ply),
+        whiteElo: targetHumanElo,
+        blackElo: targetHumanElo,
+        candidates: soundCandidates.map((s) => s.uci),
+        botSide: playerColor,
+      });
+    }
+
+    const preferred = pickPreferredHumanMove({
+      fen: c.fenBefore,
+      candidates: soundCandidates,
+      allieLogProbs,
+    });
+    if (!preferred || preferred.uci === c.playedUci) continue;
+
+    const acceptedFirstMovesUci = soundCandidates.map((s) => s.uci);
+    const lineBuilt = await buildVerifiedForcingLine({
+      fenBefore: c.fenBefore,
+      firstMoveUci: preferred.uci,
+      seedPv: preferred.pv,
+      firstStepAccepted: acceptedFirstMovesUci,
+      engine,
+      signal,
+    });
+
+    if (lineBuilt.solutionMoves.length === 0) continue;
+
+    // Final horizon verification gate: guarantee the terminal board is healthy (>= -75 cp)
+    if (!lineBuilt.terminalIsCheckmate) {
+      const termChess = new Chess(lineBuilt.terminalFen);
+      const termState = getTerminalState(termChess);
+      const terminalPlayerCp =
+        termState !== 'ongoing'
+          ? 0
+          : await (async () => {
+              const termRes = await engine.analyze({
+                fen: lineBuilt.terminalFen,
+                depth: pass2AfterDepth,
+                movetimeMs: 1500,
+                multiPv: 1,
+                signal,
+              });
+              const termScore = termRes.lines[0]?.score;
+              return termScore ? -uciScoreToCp(termScore) : null;
+            })();
+
+      if (terminalPlayerCp === null || terminalPlayerCp < MIN_PUZZLE_BEFORE_CP) {
+        continue;
       }
     }
 
@@ -270,8 +492,9 @@ export async function analyzePgnForBlunders(params: {
       blunderMoveUci: c.playedUci,
       prevFen: c.prevFen,
       prevOpponentMoveUci: c.prevOpponentMoveUci,
-      solutionMoves: solutionMoves as [UciMove, ...UciMove[]],
+      solutionMoves: lineBuilt.solutionMoves as [UciMove, ...UciMove[]],
       acceptedFirstMovesUci,
+      acceptedMovesByStep: lineBuilt.acceptedMovesByStep,
       evalBeforeCp: norm.evalBeforeCp,
       evalAfterCp: norm.evalAfterCp,
       winPctDrop: norm.winPctDrop,

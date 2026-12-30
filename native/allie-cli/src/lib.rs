@@ -124,3 +124,61 @@ pub fn handle_play(
 
     Ok((chosen.to_string(), think_sec, wdl))
 }
+
+/// Score a set of candidate UCI moves using Allie's human log-probabilities `said.lp`
+/// at the given ratings (untimed / rapid default, sharing the same incremental KV cache).
+pub fn handle_score(
+    inner: &Inner,
+    cached_game: &mut Option<(usize, Game)>,
+    moves: &[String],
+    white_elo: i32,
+    black_elo: i32,
+    candidates: &[String],
+    bot_side: Option<&str>,
+) -> Result<std::collections::HashMap<String, f32>, String> {
+    let v = vocab();
+    let mut pos = Position::default();
+    let mut move_tokens = Vec::with_capacity(moves.len());
+    for uci in moves {
+        let tok = v.uci_to_token(uci)?;
+        pos.push_token(tok).map_err(|e| format!("{uci}: {e}"))?;
+        move_tokens.push(tok);
+    }
+    let legal = pos.legal_move_indices();
+    if legal.is_empty() {
+        return Err("position has no legal moves".into());
+    }
+
+    let w_elo = if bot_side == Some("w") { normalize_bot_elo(white_elo) } else { white_elo.clamp(400, 9999) };
+    let b_elo = if bot_side == Some("b") { normalize_bot_elo(black_elo) } else { black_elo.clamp(400, 9999) };
+    let hdr = build_header(None, None, w_elo, b_elo);
+    let form = infer_form(None, None);
+
+    let mut now = Vec::with_capacity(HEADER + move_tokens.len());
+    for &tok in hdr.iter() {
+        now.push((tok, [-1.0, -1.0, -1.0]));
+    }
+    for &tok in move_tokens.iter() {
+        now.push((tok, [-1.0, -1.0, -1.0]));
+    }
+
+    let need_new = cached_game.as_ref().is_none_or(|(f, _)| *f != form);
+    if need_new {
+        *cached_game = Some((form, Game::new(inner, form, 0, START)));
+    }
+    let (_, g) = cached_game.as_mut().unwrap();
+    g.read(inner, now)?;
+    let said = g.said(inner);
+
+    let mut out = std::collections::HashMap::with_capacity(candidates.len());
+    for cand in candidates {
+        if let Some((idx, _)) = legal.iter().find(|(_, u)| *u == cand.as_str()) {
+            if let Some(&lp) = said.lp.get(*idx) {
+                if lp.is_finite() {
+                    out.insert(cand.clone(), lp);
+                }
+            }
+        }
+    }
+    Ok(out)
+}

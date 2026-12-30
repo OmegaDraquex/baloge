@@ -47,6 +47,13 @@ interface AllieNativePlugin {
     temperature: number;
     botSide: Color;
   }): Promise<AlliePlayResult>;
+  scoreCandidates(options: {
+    moves: string[];
+    whiteElo: number;
+    blackElo: number;
+    candidates: string[];
+    botSide: Color;
+  }): Promise<{ scores: Record<string, number> }>;
   addListener(
     eventName: 'allieUploadProgress',
     listener: (progress: AllieUploadProgress) => void,
@@ -140,4 +147,35 @@ export async function pickAllieOpponentMove(params: {
     targetThinkMs,
     elapsedMs: res.elapsedMs,
   };
+}
+
+/**
+ * Score candidate UCI moves using Allie 2.2 human log-probabilities if installed.
+ * Silently returns null if Allie 2.2 is unavailable or no model is loaded.
+ */
+export async function scoreAllieCandidates(params: {
+  movesUci: string[];
+  whiteElo: number;
+  blackElo: number;
+  candidates: string[];
+  botSide: Color;
+}): Promise<Record<string, number> | null> {
+  if (params.candidates.length === 0) return null;
+  try {
+    const status = await getAllieModelStatus();
+    if (!status.available || !status.hasModel) return null;
+    const payload = {
+      moves: params.movesUci,
+      whiteElo: params.whiteElo,
+      blackElo: params.blackElo,
+      candidates: params.candidates,
+      botSide: params.botSide,
+    };
+    const res = isAndroidAllieHost()
+      ? await AllieNative.scoreCandidates(payload)
+      : await allieWebClient.scoreCandidates(payload);
+    return res.scores ?? null;
+  } catch {
+    return null;
+  }
 }

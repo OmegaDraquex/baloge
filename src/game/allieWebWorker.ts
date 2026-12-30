@@ -18,6 +18,7 @@ interface WasmExports {
   allie_free(ptr: number, len: number): void;
   allie_init(sizeLo: number, sizeHi: number): number;
   allie_play(reqPtr: number, reqLen: number): number;
+  allie_score(reqPtr: number, reqLen: number): number;
   allie_reset(): void;
   allie_result_ptr(): number;
   allie_result_len(): number;
@@ -335,10 +336,30 @@ async function playMove(wasmUrl: string, payload: Record<string, unknown>) {
   }
 }
 
+async function scoreCandidates(wasmUrl: string, payload: Record<string, unknown>) {
+  const exp = await ensureWasmReady(wasmUrl);
+  const reqBytes = new TextEncoder().encode(JSON.stringify(payload));
+  const ptr = exp.allie_alloc(reqBytes.length) >>> 0;
+  if (!ptr) throw new Error('WASM allocation failed');
+  try {
+    new Uint8Array(exp.memory.buffer, ptr, reqBytes.length).set(reqBytes);
+    const rc = exp.allie_score(ptr, reqBytes.length);
+    const out = readWasmResultJson(exp);
+    if (rc !== 0 || !out.ok) {
+      throw new Error(String(out.error ?? 'Allie WASM scoring failed'));
+    }
+    return {
+      scores: (out.scores as Record<string, number>) ?? {},
+    };
+  } finally {
+    exp.allie_free(ptr, reqBytes.length);
+  }
+}
+
 self.onmessage = async (event: MessageEvent) => {
   const { reqId, type, file, wasmUrl, payload } = event.data as {
     reqId: number;
-    type: 'status' | 'install' | 'remove' | 'play' | 'release';
+    type: 'status' | 'install' | 'remove' | 'play' | 'score' | 'release';
     file?: File;
     wasmUrl?: string;
     payload?: Record<string, unknown>;
@@ -359,6 +380,14 @@ self.onmessage = async (event: MessageEvent) => {
         reqId,
         ok: true,
         data: await playMove(wasmUrl, payload),
+      });
+    } else if (type === 'score') {
+      if (!wasmUrl || !payload) throw new Error('Missing WASM score arguments');
+      self.postMessage({
+        type: 'result',
+        reqId,
+        ok: true,
+        data: await scoreCandidates(wasmUrl, payload),
       });
     } else if (type === 'release') {
       closeModelHandle();

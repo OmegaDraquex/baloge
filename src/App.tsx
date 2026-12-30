@@ -25,6 +25,7 @@ import {
   getGameEnginePref,
   getGameRating,
   loadGameEnginePrefSync,
+  pruneBadImportedBlunders,
   requestPersistentStorageOnWeb,
   seedImportedBlunder,
 } from './puzzles/store.ts';
@@ -153,6 +154,7 @@ export function App() {
 
       if (disposed) return;
       await migrateLegacyCardsToFsrs7();
+      await pruneBadImportedBlunders();
       await queueRef.current.init(pack);
       setLoadingPack(false);
       await loadNextPuzzle();

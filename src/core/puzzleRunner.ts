@@ -17,6 +17,7 @@ export interface ActivePuzzle {
   decisionFen: string; // Position when player makes their first move (turn === playerColor)
   expectedLine: UciMove[]; // Player plays even indices 0, 2, ...; opponent replies odd 1, 3, ...
   acceptedFirstMovesUci: UciMove[];
+  acceptedMovesByStep?: UciMove[][];
 }
 
 export function createActivePuzzle(record: PuzzleRecord): ActivePuzzle {
@@ -60,6 +61,9 @@ export function createActivePuzzle(record: PuzzleRecord): ActivePuzzle {
     decisionFen: record.fen,
     expectedLine: [...record.solutionMoves],
     acceptedFirstMovesUci: [...accepted],
+    acceptedMovesByStep: record.acceptedMovesByStep
+      ? record.acceptedMovesByStep.map((stepMoves) => [...stepMoves])
+      : undefined,
   };
 }
 
@@ -126,12 +130,18 @@ export function evaluateUserMove(
   }
 
   const isExactExpected = playedUci === expectedUci;
+  const playerStepIdx = Math.floor(stepIndex / 2);
+  const stepAccepted = active.acceptedMovesByStep?.[playerStepIdx];
   const isAcceptedAltFirst =
     stepIndex === 0 &&
     !isExactExpected &&
     active.acceptedFirstMovesUci.includes(playedUci);
+  const isAcceptedAltLater =
+    stepIndex > 0 &&
+    !isExactExpected &&
+    Boolean(stepAccepted?.includes(playedUci));
 
-  if (isAcceptedAltFirst) {
+  if (isAcceptedAltFirst || isAcceptedAltLater) {
     return {
       kind: 'solved',
       playedUci,

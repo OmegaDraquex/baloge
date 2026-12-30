@@ -12,7 +12,7 @@ use allie_wasm::model::Engine;
 use allie_wasm::pool::Pool;
 use allie_wasm::server::Server;
 use allie_wasm::weights::Store;
-use allie_wasm::{handle_play, Inner};
+use allie_wasm::{handle_play, handle_score, Inner};
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -33,6 +33,16 @@ enum Command {
         temperature: f32,
         #[serde(default)]
         seed: Option<u64>,
+        #[serde(rename = "botSide", default)]
+        bot_side: Option<String>,
+    },
+    Score {
+        moves: Vec<String>,
+        #[serde(rename = "whiteElo")]
+        white_elo: i32,
+        #[serde(rename = "blackElo")]
+        black_elo: i32,
+        candidates: Vec<String>,
         #[serde(rename = "botSide", default)]
         bot_side: Option<String>,
     },
@@ -174,6 +184,35 @@ fn main() {
             Command::Quit => break,
             Command::Ping => {
                 write_json(&mut stdout, &serde_json::json!({ "ok": true, "pong": true }));
+            }
+            Command::Score {
+                moves,
+                white_elo,
+                black_elo,
+                candidates,
+                bot_side,
+            } => {
+                let t0 = Instant::now();
+                let res = handle_score(
+                    &inner,
+                    &mut cached_game,
+                    &moves,
+                    white_elo,
+                    black_elo,
+                    &candidates,
+                    bot_side.as_deref(),
+                );
+                let elapsed_ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(scores) => write_json(
+                        &mut stdout,
+                        &serde_json::json!({ "ok": true, "scores": scores, "elapsedMs": elapsed_ms }),
+                    ),
+                    Err(e) => write_json(
+                        &mut stdout,
+                        &serde_json::json!({ "ok": false, "error": e, "elapsedMs": elapsed_ms }),
+                    ),
+                }
             }
             Command::Play {
                 moves,

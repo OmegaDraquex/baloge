@@ -155,6 +155,21 @@ class AllieWebClient {
       payload: { ...params, seed },
     });
   }
+
+  public async scoreCandidates(params: {
+    moves: string[];
+    whiteElo: number;
+    blackElo: number;
+    candidates: string[];
+    botSide: Color;
+  }): Promise<{ scores: Record<string, number> }> {
+    const wasmUrl = new URL(`${import.meta.env.BASE_URL}allie/allie-wasm.wasm`, window.location.href).href;
+    return this.call<{ scores: Record<string, number> }>({
+      type: 'score',
+      wasmUrl,
+      payload: params,
+    });
+  }
 }
 
 export const allieWebClient = new AllieWebClient();

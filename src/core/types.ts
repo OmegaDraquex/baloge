@@ -28,7 +28,9 @@ export interface PgnImportBlunderRecord extends BasePuzzleMeta {
   prevFen?: string; // Optional context for animating the opponent's preceding move
   prevOpponentMoveUci?: UciMove;
   solutionMoves: [UciMove, ...UciMove[]]; // Starts with bestMoveUci; player plays even indices 0, 2, ...
-  acceptedFirstMovesUci?: UciMove[]; // Alternative winning first moves (>= +300 cp or forced mate)
+  acceptedFirstMovesUci?: UciMove[]; // Alternative sound first moves
+  /** Optional per-player-step accepted moves: index 0 = step 0, index 1 = step 2, etc. */
+  acceptedMovesByStep?: UciMove[][];
   // All evals sign-normalized to playerColor (mover) POV:
   evalBeforeCp: number;
   evalAfterCp: number;

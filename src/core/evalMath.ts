@@ -11,6 +11,13 @@ export const INACCURACY_DROP = 5.0;
 export const MISTAKE_DROP = 10.0;
 export const BLUNDER_DROP = 15.0;
 
+/** Minimum position eval (mover POV) after the best move to qualify as a healthy puzzle. */
+export const MIN_PUZZLE_BEFORE_CP = -75;
+/** Maximum Win% gap vs PV1 for an alternative move to still be accepted as a sound human move. */
+export const MAX_ALT_WIN_PCT_LOSS = 4.0;
+/** Tighter Win% band within which we prefer the most human-natural move as the primary solution. */
+export const HUMAN_PREF_WIN_PCT_BAND = 2.5;
+
 export interface UciScore {
   type: 'cp' | 'mate';
   value: number;
@@ -81,8 +88,31 @@ export function passesBlunderGate(params: {
   const { evalBeforeCp, evalAfterCp, pv1Cp, pv2Cp, forcedMate } = params;
   if (evalBeforeCp - evalAfterCp < 200) return false;
   if (forcedMate) return true;
+  // Never turn an already-lost position (< -75 cp) into a personal blunder puzzle
+  if (pv1Cp < MIN_PUZZLE_BEFORE_CP || evalBeforeCp < MIN_PUZZLE_BEFORE_CP) return false;
   if (pv2Cp === undefined) return true; // Only 1 legal move / no second PV
-  return pv1Cp - pv2Cp >= 150 || pv2Cp >= 300;
+  const drop = Math.max(0, winPct(evalBeforeCp) - winPct(evalAfterCp));
+  return pv1Cp - pv2Cp >= 150 || pv2Cp >= 300 || drop >= BLUNDER_DROP;
+}
+
+/**
+ * Whether an alternative MultiPV move is a genuinely sound human move worth accepting.
+ */
+export function isSoundAlternativeMove(params: {
+  bestCp: number;
+  altCp: number;
+  bestForcedMate: boolean;
+  altForcedMate: boolean;
+  evalAfterCp?: number;
+}): boolean {
+  const { bestCp, altCp, bestForcedMate, altForcedMate, evalAfterCp } = params;
+  if (altForcedMate) return true;
+  if (bestForcedMate && altCp < 500) return false;
+  if (altCp < MIN_PUZZLE_BEFORE_CP) return false;
+  if (evalAfterCp !== undefined && altCp < evalAfterCp + 150) return false;
+  if (altCp >= 300) return true;
+  const winLoss = Math.max(0, winPct(bestCp) - winPct(altCp));
+  return winLoss <= MAX_ALT_WIN_PCT_LOSS;
 }
 
 export function classifyDrop(winPctDrop: number): 'good' | 'inaccuracy' | 'mistake' | 'blunder' {
