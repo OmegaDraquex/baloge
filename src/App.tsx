@@ -14,6 +14,7 @@ import { SessionQueue } from './fsrs/sessionQueue.ts';
 import { getAllieModelStatus } from './game/allieOpponent.ts';
 import { backgroundBlunderMiner } from './game/backgroundBlunderMiner.ts';
 import { DEFAULT_GAME_ELO } from './game/elo.ts';
+import { legacyBlunderUpgrader } from './game/legacyBlunderUpgrader.ts';
 import type {
   ActiveGameRecord,
   GameOpponentEngine,
@@ -138,6 +139,10 @@ export function App() {
             queueRef.current.enqueueImportedUrgent(ids);
           });
           void backgroundBlunderMiner.kick();
+          legacyBlunderUpgrader.configure(coord, (id) => {
+            queueRef.current.enqueueImportedUrgent([id]);
+          });
+          void legacyBlunderUpgrader.kick();
         })
         .catch(() => {
           setEngineRuntimeLabel('Unavailable');
@@ -180,6 +185,7 @@ export function App() {
       disposed = true;
       unsubShare();
       backgroundBlunderMiner.stop();
+      legacyBlunderUpgrader.stop();
       coordinatorRef.current?.dispose();
     };
   }, [loadNextPuzzle, refreshConfig]);
@@ -423,6 +429,7 @@ export function App() {
         onBackupRestored={async () => {
           await migrateLegacyCardsToFsrs7(true);
           await queueRef.current.refill();
+          void legacyBlunderUpgrader.kick();
           const [restoredRating, restoredGame] = await Promise.all([
             getGameRating(),
             getActiveGame(),

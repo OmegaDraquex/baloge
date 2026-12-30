@@ -1,7 +1,8 @@
-import type { PuzzleRecord } from '../core/types.ts';
+import { type PuzzleRecord, isLegacyImportedBlunder } from '../core/types.ts';
 import type { Lpz2Pack } from '../puzzles/lpz2Loader.ts';
 import {
   type StoredFsrsCard,
+  getAllImportedPuzzles,
   getCard,
   getDueCards,
   getFsrsParams,
@@ -59,7 +60,18 @@ export class SessionQueue {
 
   public async refill(minSize = 10): Promise<void> {
     const now = Date.now();
-    const dueCards = await getDueCards(now);
+    const rawDueCards = await getDueCards(now);
+
+    // Hold back unverified legacy personal blunders until background re-verification completes
+    let dueCards = rawDueCards;
+    if (rawDueCards.some((c) => c.source === 'pgn_import')) {
+      const importedById = new Map((await getAllImportedPuzzles()).map((p) => [p.id, p]));
+      dueCards = rawDueCards.filter((card) => {
+        if (card.source !== 'pgn_import') return true;
+        const rec = importedById.get(card.puzzleId);
+        return Boolean(rec && !isLegacyImportedBlunder(rec));
+      });
+    }
 
     // Prioritize pgn_import due cards first, then lichess due cards sorted oldest-due first
     dueCards.sort((a, b) => {
@@ -120,7 +132,8 @@ export class SessionQueue {
   private async hydrateRecord(item: QueueItem): Promise<PuzzleRecord | null> {
     if (item.source === 'pgn_import') {
       const imp = await getImportedPuzzle(item.puzzleId);
-      return imp ?? null;
+      if (!imp || isLegacyImportedBlunder(imp)) return null;
+      return imp;
     }
     return this.pack?.getById(item.puzzleId) ?? null;
   }

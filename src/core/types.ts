@@ -42,6 +42,15 @@ export interface PgnImportBlunderRecord extends BasePuzzleMeta {
 
 export type PuzzleRecord = LichessPuzzleRecord | PgnImportBlunderRecord;
 
+/**
+ * Legacy personal blunder puzzles created before the deeper forcing-line + human-move
+ * upgrade lack `acceptedMovesByStep`. They are held back from the queue and silently
+ * re-verified in the background.
+ */
+export function isLegacyImportedBlunder(record: PgnImportBlunderRecord): boolean {
+  return !Array.isArray(record.acceptedMovesByStep) || record.acceptedMovesByStep.length === 0;
+}
+
 export interface ParsedUciMove {
   from: string;
   to: string;

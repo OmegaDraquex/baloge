@@ -525,3 +525,163 @@ export async function analyzePgnForBlunders(params: {
     engineVersion: engine.engineVersion,
   };
 }
+
+/**
+ * Re-verify a single legacy personal blunder puzzle from its stored FEN using the
+ * deeper Stockfish pass, forcing-line builder, terminal soundness gate (>= -75 cp),
+ * and heuristic human-move ranking.
+ *
+ * Returns:
+ * - Upgraded `PgnImportBlunderRecord` (with `acceptedMovesByStep` populated) if valid.
+ * - `null` if the position legitimately fails the blunder or soundness gates (safe to delete).
+ * Throws if cancelled (`signal.aborted`) or if the engine fails transiently (do NOT delete).
+ */
+export async function reverifyImportedBlunder(params: {
+  record: PgnImportBlunderRecord;
+  engine: EnginePort;
+  signal?: AbortSignal;
+}): Promise<PgnImportBlunderRecord | null> {
+  const { record, engine, signal } = params;
+  if (signal?.aborted) throw new Error('Re-verification cancelled');
+
+  let chessBefore: Chess;
+  let chessAfter: Chess;
+  try {
+    chessBefore = new Chess(record.fen);
+    chessAfter = new Chess(record.fen);
+    const blunderParsed = parseUciMove(record.blunderMoveUci);
+    if (!blunderParsed) return null;
+    chessAfter.move(blunderParsed);
+  } catch {
+    return null;
+  }
+
+  if (getTerminalState(chessBefore) !== 'ongoing') return null;
+  const afterTerminal = getTerminalState(chessAfter);
+  if (afterTerminal === 'checkmate') return null;
+
+  await engine.init();
+  if (signal?.aborted) throw new Error('Re-verification cancelled');
+
+  const isNative = engine.runtimeName === 'native';
+  const pass2Depth = isNative ? 18 : 16;
+  const pass2TimeMs = isNative ? 4500 : 4000;
+  const pass2AfterDepth = isNative ? 16 : 14;
+
+  const deepBefore = await engine.analyze({
+    fen: record.fen,
+    depth: pass2Depth,
+    movetimeMs: pass2TimeMs,
+    multiPv: 5,
+    signal,
+  });
+  if (signal?.aborted) throw new Error('Re-verification cancelled');
+
+  const pv1 = deepBefore.lines[0];
+  const pv2 = deepBefore.lines[1];
+  if (!pv1 || pv1.pv.length === 0) return null;
+
+  const rawAfterDeep =
+    afterTerminal !== 'ongoing'
+      ? { type: 'cp' as const, value: 0 }
+      : (
+          await engine.analyze({
+            fen: chessAfter.fen(),
+            depth: pass2AfterDepth,
+            movetimeMs: 2500,
+            multiPv: 1,
+            signal,
+          })
+        ).lines[0]?.score;
+  if (signal?.aborted) throw new Error('Re-verification cancelled');
+  if (!rawAfterDeep) return null;
+
+  const norm = normalizeMoverEval(pv1.score, rawAfterDeep);
+  const pv1Cp = uciScoreToCp(pv1.score);
+  const pv2Cp = pv2 ? uciScoreToCp(pv2.score) : undefined;
+  const forcedMate = pv1.score.type === 'mate' && pv1.score.value > 0;
+
+  if (pv1.pv[0] === record.blunderMoveUci) return null;
+  if (
+    !passesBlunderGate({
+      evalBeforeCp: norm.evalBeforeCp,
+      evalAfterCp: norm.evalAfterCp,
+      pv1Cp,
+      pv2Cp,
+      forcedMate,
+    })
+  ) {
+    return null;
+  }
+
+  const soundCandidates = selectSoundCandidates({
+    lines: deepBefore.lines,
+    excludedUci: record.blunderMoveUci,
+    evalAfterCp: norm.evalAfterCp,
+  });
+  if (soundCandidates.length === 0) return null;
+
+  const preferred = pickPreferredHumanMove({
+    fen: record.fen,
+    candidates: soundCandidates,
+    allieLogProbs: null,
+  });
+  if (!preferred || preferred.uci === record.blunderMoveUci) return null;
+
+  const acceptedFirstMovesUci = soundCandidates.map((s) => s.uci);
+  const lineBuilt = await buildVerifiedForcingLine({
+    fenBefore: record.fen,
+    firstMoveUci: preferred.uci,
+    seedPv: preferred.pv,
+    firstStepAccepted: acceptedFirstMovesUci,
+    engine,
+    signal,
+  });
+  if (signal?.aborted) throw new Error('Re-verification cancelled');
+  if (lineBuilt.solutionMoves.length === 0) return null;
+
+  if (!lineBuilt.terminalIsCheckmate) {
+    const termChess = new Chess(lineBuilt.terminalFen);
+    const termState = getTerminalState(termChess);
+    const terminalPlayerCp =
+      termState !== 'ongoing'
+        ? 0
+        : await (async () => {
+            const termRes = await engine.analyze({
+              fen: lineBuilt.terminalFen,
+              depth: pass2AfterDepth,
+              movetimeMs: 1500,
+              multiPv: 1,
+              signal,
+            });
+            const termScore = termRes.lines[0]?.score;
+            return termScore ? -uciScoreToCp(termScore) : null;
+          })();
+    if (signal?.aborted) throw new Error('Re-verification cancelled');
+    if (terminalPlayerCp === null || terminalPlayerCp < MIN_PUZZLE_BEFORE_CP) {
+      return null;
+    }
+  }
+
+  const baseThemes = record.themes.filter((t) => t !== 'mate' && t !== 'blunder');
+  const updatedThemes = [forcedMate ? 'mate' : 'blunder', ...baseThemes];
+  if (!updatedThemes.includes('pgn_import')) {
+    updatedThemes.push('pgn_import');
+  }
+
+  const upgraded: PgnImportBlunderRecord = {
+    ...record,
+    themes: updatedThemes,
+    solutionMoves: lineBuilt.solutionMoves as [UciMove, ...UciMove[]],
+    acceptedFirstMovesUci,
+    acceptedMovesByStep: lineBuilt.acceptedMovesByStep,
+    evalBeforeCp: norm.evalBeforeCp,
+    evalAfterCp: norm.evalAfterCp,
+    winPctDrop: norm.winPctDrop,
+    pv2GapCp: pv2Cp !== undefined ? pv1Cp - pv2Cp : undefined,
+    missedMate: norm.missedMate,
+  };
+
+  const valid = validatePuzzleRecord(upgraded);
+  return valid.ok ? upgraded : null;
+}

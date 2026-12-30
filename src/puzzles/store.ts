@@ -204,6 +204,35 @@ export async function getAllImportedPuzzles(): Promise<PgnImportBlunderRecord[]>
 }
 
 /**
+ * Upgrade a legacy personal blunder in place.
+ * If `resetDueCard` is provided (when `solutionMoves[0]` changed), replaces the FSRS card
+ * with a fresh due card (reps=0, zero synthetic logs). Otherwise preserves the existing card.
+ */
+export async function upgradeImportedBlunder(
+  updated: PgnImportBlunderRecord,
+  resetDueCard?: StoredFsrsCard,
+): Promise<void> {
+  const db = await getStoreDb();
+  const tx = db.transaction(['imported_puzzles', 'fsrs_cards'], 'readwrite');
+  await tx.objectStore('imported_puzzles').put(updated);
+  if (resetDueCard) {
+    await tx.objectStore('fsrs_cards').put(resetDueCard);
+  }
+  await tx.done;
+}
+
+/**
+ * Delete a personal blunder and its corresponding FSRS card atomically.
+ */
+export async function deleteImportedBlunder(id: string): Promise<void> {
+  const db = await getStoreDb();
+  const tx = db.transaction(['imported_puzzles', 'fsrs_cards'], 'readwrite');
+  await tx.objectStore('imported_puzzles').delete(id);
+  await tx.objectStore('fsrs_cards').delete(id);
+  await tx.done;
+}
+
+/**
  * One-time cleanup removing previously mined personal blunders whose best-move position
  * was already losing (< minBeforeCp), while keeping all healthy blunders and Lichess cards.
  */
