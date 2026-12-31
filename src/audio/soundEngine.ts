@@ -1,6 +1,7 @@
 const SOUND_FILES = {
   move: `${import.meta.env.BASE_URL}sfx/move.wav`,
   capture: `${import.meta.env.BASE_URL}sfx/capture.wav`,
+  miss: `${import.meta.env.BASE_URL}sfx/miss.wav`,
   solved: `${import.meta.env.BASE_URL}sfx/solved.wav`,
 } as const;
 
@@ -171,6 +172,10 @@ class SoundEngine {
 
   public playCapture(): void {
     this.playKey('capture', 0.95, 0.015);
+  }
+
+  public playMiss(): void {
+    this.playKey('miss', 0.85, 0.015);
   }
 
   public playSolved(): void {

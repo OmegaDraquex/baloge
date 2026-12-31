@@ -118,12 +118,16 @@ describe('LegacyBlunderUpgrader & Queue Hold', () => {
     const queue = new SessionQueue();
     await queue.init(makeMockPack());
 
-    const first = await queue.next();
-    expect(first?.record.id).toBe('pgn_verified_ready');
+    // First 2 puzzles are comfort warmup Lichess puzzles; 3rd is the verified blunder;
+    // the unverified legacy blunder must never be served.
+    const servedIds: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const next = await queue.next();
+      if (next) servedIds.push(next.record.id);
+    }
 
-    const second = await queue.next();
-    expect(second?.record.source).toBe('lichess');
-    expect(second?.record.id).not.toBe('pgn_legacy_hold');
+    expect(servedIds).toContain('pgn_verified_ready');
+    expect(servedIds).not.toContain('pgn_legacy_hold');
   });
 
   it('upgrades a valid legacy blunder and preserves FSRS-7 card history when solutionMoves[0] stays the same', async () => {

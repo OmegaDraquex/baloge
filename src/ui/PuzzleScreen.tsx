@@ -18,10 +18,12 @@ export interface AttemptOutcomeInfo {
   fenAfter: string;
   offlineExplanation: CoachExplanation;
   byAlternateMate?: boolean;
+  isRedemption?: boolean;
 }
 
 interface PuzzleScreenProps {
   active: ActivePuzzle | null;
+  isRedemption?: boolean;
   loadingPack: boolean;
   packError: string | null;
   attempt: AttemptOutcomeInfo | null;
@@ -45,9 +47,34 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
   const [lastMoveSquares, setLastMoveSquares] = useState<{ from: string; to: string } | null>(null);
   const [lockedForReply, setLockedForReply] = useState(false);
 
-  const startTimeRef = useRef<number>(Date.now());
+  const activeElapsedMsRef = useRef<number>(0);
+  const visibleStartRef = useRef<number | null>(Date.now());
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const getActiveDurationMs = (): number => {
+    const running =
+      visibleStartRef.current !== null ? Math.max(0, Date.now() - visibleStartRef.current) : 0;
+    return Math.round(activeElapsedMsRef.current + running);
+  };
+
+  useEffect(() => {
+    if (!active || attempt || typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (visibleStartRef.current !== null) {
+          activeElapsedMsRef.current += Math.max(0, Date.now() - visibleStartRef.current);
+          visibleStartRef.current = null;
+        }
+      } else if (visibleStartRef.current === null) {
+        visibleStartRef.current = Date.now();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [active, attempt]);
 
   useEffect(() => {
     if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
@@ -58,7 +85,9 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
 
     if (!active) return;
 
-    startTimeRef.current = Date.now();
+    activeElapsedMsRef.current = 0;
+    visibleStartRef.current =
+      typeof document !== 'undefined' && document.hidden ? null : Date.now();
     if (active.setupMoveUci) {
       setFen(active.initialFen);
       const parsed = parseUciMove(active.setupMoveUci);
@@ -112,9 +141,8 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
 
     if (evalResult.kind === 'wrong') {
       setFen(evalResult.afterWrongFen);
-      if (isCapture) soundEngine.playCapture();
-      else soundEngine.playMove();
-      const durationMs = Date.now() - startTimeRef.current;
+      soundEngine.playMiss();
+      const durationMs = getActiveDurationMs();
       const facts = extractVerifiedFacts({
         fenBefore,
         playedUci: evalResult.playedUci,
@@ -141,7 +169,7 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
       if (isCapture) soundEngine.playCapture();
       else soundEngine.playMove();
       soundEngine.playSolved();
-      const durationMs = Date.now() - startTimeRef.current;
+      const durationMs = getActiveDurationMs();
       const facts = extractVerifiedFacts({
         fenBefore,
         playedUci: evalResult.playedUci,
@@ -158,6 +186,7 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
           fenAfter: evalResult.nextFen,
           offlineExplanation: offline,
           byAlternateMate: evalResult.byAlternateMate,
+          isRedemption: Boolean(props.isRedemption),
         },
         durationMs,
       );
@@ -255,7 +284,9 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
                   {attempt.outcome === 'pass'
                     ? attempt.byAlternateMate
                       ? 'Pass · Checkmate'
-                      : 'Pass'
+                      : attempt.isRedemption
+                        ? 'Pass · Redemption'
+                        : 'Pass'
                     : 'Fail'}
                 </div>
                 <div className="result-takeaway">

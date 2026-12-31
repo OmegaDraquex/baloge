@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baloge-pwa-v3';
+const CACHE_NAME = 'baloge-pwa-v4';
 const SHARE_CACHE = 'pgn-share-handoff-v1';
 const SHARE_KEY = '/__shared_pgn__';
 
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   './puzzles.lpz2',
   './sfx/move.wav',
   './sfx/capture.wav',
+  './sfx/miss.wav',
   './sfx/solved.wav',
   './stockfish/stockfish-19-lite-single.js',
   './stockfish/stockfish-19-lite-single.wasm',

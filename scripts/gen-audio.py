@@ -193,10 +193,32 @@ def synth_wood_capture() -> list[float]:
     return normalize_peak(apply_fade_out(buf, 0.022), 0.76)
 
 
+def synth_wood_miss() -> list[float]:
+    # Calm, muted low-wood thud (non-punitive wrong-move feedback)
+    n = int(SAMPLE_RATE * 0.115)
+    out = [0.0] * n
+    phase = 0.0
+    seed = 987654321
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        seed = (1103515245 * seed + 12345) & 0x7FFFFFFF
+        noise = (seed / 0x3FFFFFFF) - 1.0
+        f = 185.0 - (185.0 - 92.0) * ((t / 0.115) ** 0.6)
+        phase += (2.0 * math.pi * f) / SAMPLE_RATE
+        att = min(1.0, t / 0.004)
+        body = math.sin(phase) * math.exp(-t * 28.0)
+        knock = 0.25 * math.sin(2.0 * math.pi * 320.0 * t) * math.exp(-t * 75.0)
+        felt = 0.14 * noise * math.exp(-t * 160.0)
+        out[i] = att * (body + knock + felt)
+    filtered = apply_fade_out(one_pole_lowpass(out, 680.0), 0.030)
+    return normalize_peak(filtered, 0.56)
+
+
 def main() -> None:
     assets = [
         ("move.wav", synth_wood_move()),
         ("capture.wav", synth_wood_capture()),
+        ("miss.wav", synth_wood_miss()),
         ("solved.wav", synth_blitz_arpeggio()),
     ]
     for name, samples in assets:

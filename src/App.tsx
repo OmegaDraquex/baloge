@@ -50,6 +50,7 @@ export function App() {
   const [loadingPack, setLoadingPack] = useState(true);
   const [packError, setPackError] = useState<string | null>(null);
   const [active, setActive] = useState<ActivePuzzle | null>(null);
+  const [activeIsRedemption, setActiveIsRedemption] = useState(false);
   const [attempt, setAttempt] = useState<AttemptOutcomeInfo | null>(null);
   const [whyOpen, setWhyOpen] = useState(false);
   const [whyExplanation, setWhyExplanation] = useState<CoachExplanation | null>(null);
@@ -95,15 +96,18 @@ export function App() {
     const nextItem = await queueRef.current.next();
     if (!nextItem) {
       setActive(null);
+      setActiveIsRedemption(false);
       return;
     }
     try {
       const adapted = createActivePuzzle(nextItem.record);
       setActive(adapted);
+      setActiveIsRedemption(nextItem.isRedemption);
     } catch {
       const fallback = await queueRef.current.next();
       if (fallback) {
         setActive(createActivePuzzle(fallback.record));
+        setActiveIsRedemption(fallback.isRedemption);
       }
     }
   }, []);
@@ -135,12 +139,12 @@ export function App() {
           coordinatorRef.current = coord;
           setCoordinatorReady((v) => v + 1);
           setEngineRuntimeLabel(eng.runtimeName === 'native' ? 'Native Stockfish' : 'Web WASM');
-          backgroundBlunderMiner.configure(coord, (ids) => {
-            queueRef.current.enqueueImportedUrgent(ids);
+          backgroundBlunderMiner.configure(coord, () => {
+            void queueRef.current.refill();
           });
           void backgroundBlunderMiner.kick();
-          legacyBlunderUpgrader.configure(coord, (id) => {
-            queueRef.current.enqueueImportedUrgent([id]);
+          legacyBlunderUpgrader.configure(coord, () => {
+            void queueRef.current.refill();
           });
           void legacyBlunderUpgrader.kick();
         })
@@ -375,6 +379,7 @@ export function App() {
       {activeTab === 'puzzle' ? (
         <PuzzleScreen
           active={active}
+          isRedemption={activeIsRedemption}
           loadingPack={loadingPack}
           packError={packError}
           attempt={attempt}

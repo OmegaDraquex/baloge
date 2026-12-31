@@ -10,6 +10,7 @@ export interface Lpz2Pack {
     targetRating: number,
     excludeIds: ReadonlySet<string>,
     limit: number,
+    filter?: (rec: LichessPuzzleRecord) => boolean,
   ): LichessPuzzleRecord[];
 }
 
@@ -42,6 +43,7 @@ export function createLpz2PackFromBuffer(buffer: ArrayBuffer | Uint8Array): Lpz2
       targetRating: number,
       excludeIds: ReadonlySet<string>,
       limit: number,
+      filter?: (rec: LichessPuzzleRecord) => boolean,
     ): LichessPuzzleRecord[] {
       if (reader.puzzleCount === 0 || limit <= 0) return [];
 
@@ -56,14 +58,15 @@ export function createLpz2PackFromBuffer(buffer: ArrayBuffer | Uint8Array): Lpz2
         );
         const span = end - start;
         if (span > 0) {
-          // Sample up to 3x remaining needed to avoid scanning entire range
-          const maxTries = Math.min(span, Math.max(limit * 8, 40));
+          const multiplier = filter ? 24 : 8;
+          const maxTries = Math.min(span, Math.max(limit * multiplier, filter ? 80 : 40));
           for (let t = 0; t < maxTries && picked.length < limit; t++) {
             const idx = start + Math.floor(Math.random() * span);
             if (seenIndices.has(idx)) continue;
             seenIndices.add(idx);
             const rec = reader.decodeAt(idx);
             if (excludeIds.has(rec.id)) continue;
+            if (filter && !filter(rec)) continue;
             picked.push(rec);
           }
         }
@@ -75,9 +78,9 @@ export function createLpz2PackFromBuffer(buffer: ArrayBuffer | Uint8Array): Lpz2
         for (let i = 0; i < reader.puzzleCount && picked.length < limit; i++) {
           if (seenIndices.has(i)) continue;
           const rec = reader.decodeAt(i);
-          if (!excludeIds.has(rec.id)) {
-            picked.push(rec);
-          }
+          if (excludeIds.has(rec.id)) continue;
+          if (filter && !filter(rec)) continue;
+          picked.push(rec);
         }
       }
 

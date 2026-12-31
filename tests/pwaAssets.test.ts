@@ -12,6 +12,7 @@ describe('iPhone/iPad PWA & GitHub Pages readiness', () => {
     expect(fs.existsSync(path.join(ROOT, 'public/icons/icon-512-maskable.png'))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, 'public/.nojekyll'))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, 'public/allie/allie-wasm.wasm'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'public/sfx/miss.wav'))).toBe(true);
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(ROOT, 'public/manifest.webmanifest'), 'utf8'),
