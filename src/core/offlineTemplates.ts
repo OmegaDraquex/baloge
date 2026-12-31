@@ -107,34 +107,47 @@ export function buildOfflineExplanation(
   if (facts.playedSan && !cited.includes(facts.playedSan)) cited.push(facts.playedSan);
 
   const bestLabel = facts.bestSan ?? 'the best move';
-  const playedLabel = facts.playedSan ?? 'that move';
+  const hasPlayedMove = Boolean(facts.playedSan);
+  const playedLabel = facts.playedSan ?? 'Passing up the tactic';
 
-  let headline = `Missed ${bestLabel}`;
-  let why = `${playedLabel} misses the sharpest tactical chance in this position.`;
+  let headline = hasPlayedMove ? `Missed ${bestLabel}` : `Solution: ${bestLabel}`;
+  let why = hasPlayedMove
+    ? `${playedLabel} misses the sharpest tactical chance in this position.`
+    : `${bestLabel} is the key tactical move in this position.`;
   let idea = `Look closer at ${bestLabel} and the threats it creates immediately.`;
 
   if (facts.bestGivesCheckmate) {
-    headline = `Missed mate with ${bestLabel}`;
-    why = `${playedLabel} lets the opponent survive when ${bestLabel} delivers checkmate right away.`;
+    headline = hasPlayedMove ? `Missed mate with ${bestLabel}` : `Mate with ${bestLabel}`;
+    why = hasPlayedMove
+      ? `${playedLabel} lets the opponent survive when ${bestLabel} delivers checkmate right away.`
+      : `${bestLabel} delivers checkmate immediately with no legal escape squares.`;
     idea = `${bestLabel} closes off every escape square around the enemy king.`;
   } else if (firstFork) {
     const targets = firstFork.targets.map((t) => t.piece).slice(0, 2).join(' and ');
-    headline = `Missed ${firstFork.piece} fork`;
-    why = `${playedLabel} overlooks ${bestLabel}, which forks the ${targets}.`;
+    headline = hasPlayedMove ? `Missed ${firstFork.piece} fork` : `${firstFork.piece} fork: ${bestLabel}`;
+    why = hasPlayedMove
+      ? `${playedLabel} overlooks ${bestLabel}, which forks the ${targets}.`
+      : `${bestLabel} forks the ${targets} at the same time.`;
     idea = `${bestLabel} hits two valuable targets at the same time.`;
   } else if (firstPin) {
-    headline = `Missed pin with ${bestLabel}`;
-    why = `${playedLabel} misses the pin created by ${bestLabel} against the ${firstPin.pinnedPiece}.`;
+    headline = hasPlayedMove ? `Missed pin with ${bestLabel}` : `Pin with ${bestLabel}`;
+    why = hasPlayedMove
+      ? `${playedLabel} misses the pin created by ${bestLabel} against the ${firstPin.pinnedPiece}.`
+      : `${bestLabel} pins the ${firstPin.pinnedPiece} against the ${firstPin.behindPiece}.`;
     idea = `Line up sliding pieces against the opponent's king or undefended heavy pieces.`;
-  } else if (firstHanging) {
+  } else if (firstHanging && hasPlayedMove) {
     headline = `Left ${firstHanging.piece} hanging`;
     why = `After ${playedLabel}, your ${firstHanging.piece} on ${firstHanging.square} is exposed without enough protection.`;
     idea = facts.bestSan
       ? `${bestLabel} keeps your pieces safe while keeping pressure on the board.`
       : 'Check which of your own pieces become undefended after every move.';
   } else if (facts.bestCapturePiece && facts.bestSeeDelta > 0) {
-    headline = `Missed free ${facts.bestCapturePiece}`;
-    why = `${playedLabel} passes up ${bestLabel}, which captures the ${facts.bestCapturePiece} favorably.`;
+    headline = hasPlayedMove
+      ? `Missed free ${facts.bestCapturePiece}`
+      : `Win the ${facts.bestCapturePiece}: ${bestLabel}`;
+    why = hasPlayedMove
+      ? `${playedLabel} passes up ${bestLabel}, which captures the ${facts.bestCapturePiece} favorably.`
+      : `${bestLabel} captures the ${facts.bestCapturePiece} favorably.`;
     idea = `Scan the board for undefended or poorly protected enemy pieces first.`;
   }
 

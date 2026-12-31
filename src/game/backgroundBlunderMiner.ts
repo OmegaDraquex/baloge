@@ -57,14 +57,18 @@ export class BackgroundBlunderMiner {
   }
 
   public async enqueueCompletedGame(game: ActiveGameRecord): Promise<void> {
-    // Only mine games where the player actually played at least 2 moves
-    if (game.movesUci.length < 3) return;
+    const validFlagged = (game.flaggedPlies ?? []).filter(
+      (ply) => ply >= 0 && ply < game.movesUci.length,
+    );
+    // Mine games where the player played at least 2 moves OR flagged a position
+    if (game.movesUci.length < 3 && validFlagged.length === 0) return;
     const pgn = buildPgnFromActiveGame(game);
     await enqueuePendingBlunderGame({
       gameId: game.gameId,
       pgn,
       playerColor: game.playerColor,
       opponentElo: game.opponentElo,
+      flaggedPlies: validFlagged.length > 0 ? validFlagged : undefined,
       createdAt: Date.now(),
       attempts: 0,
     });
@@ -91,6 +95,7 @@ export class BackgroundBlunderMiner {
             playerColor: job.playerColor,
             engine: lowEngine,
             playerElo: rating.elo,
+            flaggedPlies: job.flaggedPlies,
           });
           const seededIds: string[] = [];
           const now = new Date();

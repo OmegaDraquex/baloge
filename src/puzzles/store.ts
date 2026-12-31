@@ -496,6 +496,7 @@ const ActiveGameSchema = z.object({
   eloAfter: z.number().finite().nullable(),
   eloDelta: z.number().finite().nullable(),
   hopelessStreak: z.number().int().min(0).optional(),
+  flaggedPlies: z.array(z.number().int().min(0).max(1024)).max(64).optional(),
   createdAt: z.number().finite(),
   updatedAt: z.number().finite(),
 });

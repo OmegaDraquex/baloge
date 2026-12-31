@@ -846,6 +846,85 @@ button:disabled {
   background: rgba(248, 113, 113, 0.12);
 }
 
+.flag-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.flag-btn:active {
+  transform: scale(0.95);
+}
+
+.flag-btn.flagged {
+  color: var(--accent);
+  border-color: rgba(45, 212, 191, 0.55);
+  background: rgba(45, 212, 191, 0.12);
+}
+
+.flagged-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flagged-summary {
+  font-size: 13.5px;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.flagged-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.giveup-row {
+  width: 100%;
+  max-width: min(464px, calc(100dvh - 210px));
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+  animation: fade-in-soft 260ms ease-out;
+}
+
+@keyframes fade-in-soft {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.giveup-btn {
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.giveup-btn:active {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
 .player-name {
   font-size: 13.5px;
   font-weight: 600;

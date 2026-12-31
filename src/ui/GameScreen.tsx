@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine.ts';
+import type { CoachExplanation } from '../core/offlineTemplates.ts';
 import { type Color, parseUciMove } from '../core/types.ts';
 import type { EngineCoordinator } from '../engine/coordinator.ts';
 import { EngineAbortedError } from '../engine/types.ts';
@@ -20,6 +21,7 @@ import {
 import { clearActiveGame, saveActiveGame, saveGameRating } from '../puzzles/store.ts';
 import { ChessBoardView } from './ChessBoardView.tsx';
 import { DieButton } from './DieButton.tsx';
+import { FlaggedReviewModal } from './FlaggedReviewModal.tsx';
 
 interface GameScreenProps {
   visible: boolean;
@@ -27,10 +29,18 @@ interface GameScreenProps {
   rating: GameRatingState;
   opponentEnginePref: GameOpponentEngine;
   allieReady: boolean;
+  hasApiKey: boolean;
   activeGame: ActiveGameRecord | null;
   onActiveGameChange: (game: ActiveGameRecord | null) => void;
   onRatingChange: (rating: GameRatingState) => void;
   onGameCompleted: (finishedGame: ActiveGameRecord) => void;
+  onAskCoachForPosition: (params: {
+    fenBefore: string;
+    playedUci: string;
+    bestUci: string;
+    offline: CoachExplanation;
+    followUp?: string;
+  }) => Promise<{ explanation: CoachExplanation; errorMessage?: string }>;
 }
 
 function replayGame(movesUci: string[]): {
@@ -112,10 +122,12 @@ export function GameScreen({
   rating,
   opponentEnginePref,
   allieReady,
+  hasApiKey,
   activeGame,
   onActiveGameChange,
   onRatingChange,
   onGameCompleted,
+  onAskCoachForPosition,
 }: GameScreenProps) {
   const [selectedTc, setSelectedTc] = useState<TimeControlId>('untimed');
   const [rolling, setRolling] = useState(false);
@@ -123,6 +135,7 @@ export function GameScreen({
   const [moveError, setMoveError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [confirmResign, setConfirmResign] = useState(false);
+  const [flaggedReviewOpen, setFlaggedReviewOpen] = useState(false);
   const resignTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Live clock display mirrors (flushed to activeGame on move / pause / tab switch)
@@ -502,6 +515,7 @@ export function GameScreen({
         eloAfter: null,
         eloDelta: null,
         hopelessStreak: 0,
+        flaggedPlies: [],
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -556,8 +570,36 @@ export function GameScreen({
     await finalizeGame(g, res, 'resignation', 'loss');
   };
 
+  const handleToggleFlagCurrentPly = async () => {
+    const g = activeGameRef.current;
+    if (!g || g.status !== 'playing') return;
+    // Flag the current player decision ply; if opponent is thinking right after player moved,
+    // allow toggling the flag on the player's just-played ply.
+    const currentPly =
+      g.movesUci.length % 2 === (g.playerColor === 'w' ? 0 : 1)
+        ? g.movesUci.length
+        : g.movesUci.length - 1;
+    if (currentPly < 0) return;
+
+    const existing = new Set(g.flaggedPlies ?? []);
+    if (existing.has(currentPly)) {
+      existing.delete(currentPly);
+    } else {
+      existing.add(currentPly);
+    }
+    const updated: ActiveGameRecord = {
+      ...g,
+      flaggedPlies: [...existing].sort((a, b) => a - b),
+      updatedAt: Date.now(),
+    };
+    activeGameRef.current = updated;
+    await saveActiveGame(updated);
+    onActiveGameChange(updated);
+  };
+
   const handleNewGame = async () => {
     oppAbortRef.current?.abort();
+    setFlaggedReviewOpen(false);
     await clearActiveGame();
     onActiveGameChange(null);
     setMoveError(null);
@@ -613,6 +655,18 @@ export function GameScreen({
   const canResign =
     activeGame.status === 'playing' &&
     canResignPosition(chess, activeGame.playerColor, activeGame.hopelessStreak ?? 0);
+  const flagTargetPly =
+    activeGame.status === 'playing'
+      ? isPlayerTurn
+        ? activeGame.movesUci.length
+        : activeGame.movesUci.length - 1
+      : -1;
+  const isCurrentPlyFlagged =
+    flagTargetPly >= 0 && (activeGame.flaggedPlies ?? []).includes(flagTargetPly);
+  const validFinishedFlagCount =
+    activeGame.status === 'finished'
+      ? (activeGame.flaggedPlies ?? []).filter((p) => p >= 0 && p < activeGame.movesUci.length).length
+      : 0;
   const outcomeHeading =
     activeGame.playerOutcome === 'win'
       ? 'You Won'
@@ -666,6 +720,30 @@ export function GameScreen({
           </span>
         </div>
         <div className="player-strip-right">
+          {activeGame.status === 'playing' && flagTargetPly >= 0 && (
+            <button
+              type="button"
+              className={`flag-btn${isCurrentPlyFlagged ? ' flagged' : ''}`}
+              aria-pressed={isCurrentPlyFlagged}
+              aria-label={isCurrentPlyFlagged ? 'Unflag position' : 'Flag position for later study'}
+              title={isCurrentPlyFlagged ? 'Flagged for post-game study' : 'Flag position for later study'}
+              onClick={() => void handleToggleFlagCurrentPly()}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill={isCurrentPlyFlagged ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
+              </svg>
+            </button>
+          )}
           {canResign && (
             <button
               type="button"
@@ -730,6 +808,15 @@ export function GameScreen({
             </div>
           </div>
           <div className="strip-actions">
+            {validFinishedFlagCount > 0 && (
+              <button
+                type="button"
+                className="pill-btn pill-why"
+                onClick={() => setFlaggedReviewOpen(true)}
+              >
+                Flagged ({validFinishedFlagCount})
+              </button>
+            )}
             <button
               type="button"
               className="pill-btn pill-next"
@@ -739,6 +826,17 @@ export function GameScreen({
             </button>
           </div>
         </div>
+      )}
+
+      {activeGame.status === 'finished' && (
+        <FlaggedReviewModal
+          open={flaggedReviewOpen}
+          game={activeGame}
+          coordinator={coordinator}
+          hasApiKey={hasApiKey}
+          onClose={() => setFlaggedReviewOpen(false)}
+          onAskCoach={onAskCoachForPosition}
+        />
       )}
     </main>
   );

@@ -219,14 +219,14 @@ export function App() {
 
       const facts = extractVerifiedFacts({
         fenBefore: attempt.fenBefore,
-        playedUci: attempt.playedUci,
+        playedUci: attempt.playedUci || undefined,
         bestUci: attempt.expectedUci,
       });
 
       const res = await coachRef.current.explain({
         fenBefore: attempt.fenBefore,
         fenAfter: attempt.fenAfter,
-        playedUci: attempt.playedUci,
+        playedUci: attempt.playedUci || undefined,
         bestUci: attempt.expectedUci,
         outcome: attempt.outcome,
         facts,
@@ -281,6 +281,47 @@ export function App() {
         engineVersion: coordinatorRef.current?.engineVersion ?? 'Stockfish',
         depthBucket: 'd14',
         multiPvCount: 3,
+        rubricTier: 'blunder-v1',
+        followUpQuestion: followUp,
+        model: modelName,
+        apiKey,
+      });
+      return {
+        explanation: res.usedFallback ? offline : res.explanation,
+        errorMessage: res.errorMessage,
+      };
+    },
+    [apiKey, modelName],
+  );
+
+  const handleAskCoachForPosition = useCallback(
+    async ({
+      fenBefore,
+      playedUci,
+      bestUci,
+      offline,
+      followUp,
+    }: {
+      fenBefore: string;
+      playedUci: string;
+      bestUci: string;
+      offline: CoachExplanation;
+      followUp?: string;
+    }): Promise<{ explanation: CoachExplanation; errorMessage?: string }> => {
+      const facts = extractVerifiedFacts({
+        fenBefore,
+        playedUci,
+        bestUci,
+      });
+      const res = await coachRef.current.explain({
+        fenBefore,
+        playedUci,
+        bestUci,
+        outcome: playedUci === bestUci ? 'pass' : 'blunder_preview',
+        facts,
+        engineVersion: coordinatorRef.current?.engineVersion ?? 'Stockfish',
+        depthBucket: 'd18',
+        multiPvCount: 5,
         rubricTier: 'blunder-v1',
         followUpQuestion: followUp,
         model: modelName,
@@ -401,10 +442,12 @@ export function App() {
           rating={gameRating}
           opponentEnginePref={gameEnginePref}
           allieReady={allieReady}
+          hasApiKey={Boolean(apiKey.trim())}
           activeGame={activeGame}
           onActiveGameChange={setActiveGame}
           onRatingChange={setGameRating}
           onGameCompleted={handleGameCompleted}
+          onAskCoachForPosition={handleAskCoachForPosition}
         />
       )}
 

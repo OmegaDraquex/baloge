@@ -58,6 +58,8 @@ export interface ActiveGameRecord {
   eloDelta: number | null;
   /** Consecutive opponent turns where the engine assessed the player's win chance as hopeless. */
   hopelessStreak?: number;
+  /** Plies flagged by the player during the match ("I didn't know what to play here"). */
+  flaggedPlies?: number[];
   createdAt: number;
   updatedAt: number;
 }
@@ -67,6 +69,7 @@ export interface PendingBlunderGameRecord {
   pgn: string;
   playerColor: Color;
   opponentElo: number;
+  flaggedPlies?: number[];
   createdAt: number;
   attempts: number;
 }

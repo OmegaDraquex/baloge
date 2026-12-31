@@ -9,6 +9,8 @@ import { parseUciMove } from '../core/types.ts';
 import { ChessBoardView } from './ChessBoardView.tsx';
 import { WhySheet } from './WhySheet.tsx';
 
+export const GIVE_UP_DELAY_MS = 15_000;
+
 export interface AttemptOutcomeInfo {
   outcome: 'pass' | 'fail';
   playedUci: string;
@@ -19,6 +21,7 @@ export interface AttemptOutcomeInfo {
   offlineExplanation: CoachExplanation;
   byAlternateMate?: boolean;
   isRedemption?: boolean;
+  gaveUp?: boolean;
 }
 
 interface PuzzleScreenProps {
@@ -46,6 +49,7 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [lastMoveSquares, setLastMoveSquares] = useState<{ from: string; to: string } | null>(null);
   const [lockedForReply, setLockedForReply] = useState(false);
+  const [showGiveUp, setShowGiveUp] = useState(false);
 
   const activeElapsedMsRef = useRef<number>(0);
   const visibleStartRef = useRef<number | null>(Date.now());
@@ -82,6 +86,7 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
     setLockedForReply(false);
     setStepIndex(0);
     setLastMoveSquares(null);
+    setShowGiveUp(false);
 
     if (!active) return;
 
@@ -115,6 +120,43 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
       if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
     };
   }, [active]);
+
+  // Reveal "Don't see it" quietly after 15s of active foreground thinking time
+  useEffect(() => {
+    if (!active || attempt || showGiveUp) return;
+    const id = setInterval(() => {
+      if (getActiveDurationMs() >= GIVE_UP_DELAY_MS) {
+        setShowGiveUp(true);
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, [active, attempt, showGiveUp]);
+
+  const handleGiveUp = () => {
+    if (!active || attempt || lockedForReply || !fen) return;
+    const expectedUci = active.expectedLine[stepIndex];
+    if (!expectedUci) return;
+    soundEngine.playMiss();
+    const durationMs = getActiveDurationMs();
+    const facts = extractVerifiedFacts({
+      fenBefore: fen,
+      bestUci: expectedUci,
+    });
+    const offline = buildOfflineExplanation(facts, 'fail');
+    props.onAttemptComplete(
+      {
+        outcome: 'fail',
+        playedUci: '',
+        playedSan: '',
+        expectedUci,
+        fenBefore: fen,
+        fenAfter: fen,
+        offlineExplanation: offline,
+        gaveUp: true,
+      },
+      durationMs,
+    );
+  };
 
   const executeMove = (from: string, to: string, promo?: 'q' | 'r' | 'b' | 'n'): boolean => {
     if (!active || attempt || lockedForReply || !fen) return false;
@@ -227,13 +269,27 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
   };
 
   const boardArrows = useMemo<Arrow[]>(() => {
-    if (!whyOpen || !props.whyExplanation) return [];
-    return props.whyExplanation.board_arrows.map((a) => ({
-      startSquare: a.from,
-      endSquare: a.to,
-      color: a.kind === 'best' ? 'rgba(45, 212, 191, 0.88)' : 'rgba(248, 113, 113, 0.88)',
-    }));
-  }, [whyOpen, props.whyExplanation]);
+    if (whyOpen && props.whyExplanation) {
+      return props.whyExplanation.board_arrows.map((a) => ({
+        startSquare: a.from,
+        endSquare: a.to,
+        color: a.kind === 'best' ? 'rgba(45, 212, 191, 0.88)' : 'rgba(248, 113, 113, 0.88)',
+      }));
+    }
+    if (attempt?.gaveUp) {
+      const best = parseUciMove(attempt.expectedUci);
+      if (best) {
+        return [
+          {
+            startSquare: best.from,
+            endSquare: best.to,
+            color: 'rgba(45, 212, 191, 0.88)',
+          },
+        ];
+      }
+    }
+    return [];
+  }, [whyOpen, props.whyExplanation, attempt]);
 
   const displayFen =
     whyOpen && attempt ? attempt.fenBefore : fen || active?.decisionFen || 'start';
@@ -261,7 +317,9 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
             </span>
             <div style={{ display: 'flex', gap: 6 }}>
               {active.source === 'pgn_import' && (
-                <span className="source-tag">Your blunder</span>
+                <span className="source-tag">
+                  {active.record.themes.includes('flagged') ? 'Flagged' : 'Your blunder'}
+                </span>
               )}
             </div>
           </div>
@@ -276,6 +334,14 @@ export function PuzzleScreen(props: PuzzleScreenProps) {
             arrows={boardArrows}
             onMove={executeMove}
           />
+
+          {!attempt && !lockedForReply && showGiveUp && (
+            <div className="giveup-row">
+              <button type="button" className="giveup-btn" onClick={handleGiveUp}>
+                Don&apos;t see it
+              </button>
+            </div>
+          )}
 
           {attempt && (
             <div className={`result-strip ${attempt.outcome}`}>
