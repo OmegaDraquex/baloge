@@ -23,7 +23,7 @@ Baloge is a minimal offline chess app: play Allie, a human-like opponent running
 - **Grounded `"Why?"` Explanations:** Instant deterministic offline tactical takeaways, plus an optional BYOK Gemini coach validated against `chess.js` legality with live board arrows.
 
 ### Game Mode & Human-Friendly Blunder Mining
-- **Matchmaking & Persistence:** Roll the SVG die for White or Black (`Untimed`, `5+0`, or `10+0`), face Elo-matched opponents (`±50` Elo, independent Game Elo starting at `600` so game streaks never distort puzzle difficulty), two-tap resign with no takebacks, and full board & clock persistence across app closures.
+- **Matchmaking & Persistence:** Roll the SVG die for White or Black (`Untimed`, `5+0`, or `10+0`), face Elo-matched opponents (`±50` Elo, independent Game Elo starting at `600` so game streaks never distort puzzle difficulty), no takebacks, smart two-tap resign (only unlocks when you have no mating material left or virtually zero win chance for 2+ consecutive turns), and full board & clock persistence across app closures.
 - **Dual On-Device Opponents:**
   - **Stockfish 19:** Calibrated MultiPV softmax below 1320 Elo and native `UCI_LimitStrength` at 1320+ (isolated native subprocess on Android; single-threaded WASM Worker on Web/iOS).
   - **Allie 2.2 / 2.3 (optional human-like neural opponent):** Upload `model.safetensors` from [`yimingzhang/allie-2.2`](https://huggingface.co/yimingzhang/allie-2.2) in **Settings → Game Opponent → Allie 2.2**:

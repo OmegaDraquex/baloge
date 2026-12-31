@@ -6,6 +6,7 @@ import type { EngineCoordinator } from '../engine/coordinator.ts';
 import { EngineAbortedError } from '../engine/types.ts';
 import { computeEloUpdate, matchOpponentElo } from '../game/elo.ts';
 import { selectOpponentMove } from '../game/opponent.ts';
+import { canResignPosition, hasSufficientMaterialForSide } from '../game/resignGate.ts';
 import {
   type ActiveGameRecord,
   type GameEndReason,
@@ -74,21 +75,6 @@ function inspectBoardEnd(
     return { result: '1/2-1/2', reason: 'fifty_move', outcome: 'draw' };
   }
   return null;
-}
-
-function hasSufficientMaterialForSide(chess: Chess, side: Color): boolean {
-  const board = chess.board();
-  let knights = 0;
-  let bishops = 0;
-  for (const row of board) {
-    for (const sq of row) {
-      if (!sq || sq.color !== side) continue;
-      if (sq.type === 'p' || sq.type === 'r' || sq.type === 'q') return true;
-      if (sq.type === 'n') knights++;
-      if (sq.type === 'b') bishops++;
-    }
-  }
-  return knights + bishops >= 2;
 }
 
 function formatClock(ms: number | null): string {
@@ -319,6 +305,7 @@ export function GameScreen({
       from: string,
       to: string,
       promotion?: 'q' | 'r' | 'b' | 'n',
+      oppHopelessAssessment?: boolean,
     ): Promise<boolean> => {
       const { chess: c } = replayGame(game.movesUci);
       let played: ReturnType<Chess['move']>;
@@ -350,12 +337,19 @@ export function GameScreen({
 
       const moverClockAfter = movedColor === 'w' ? nextW : nextB;
       const uci = `${played.from}${played.to}${played.promotion ?? ''}`;
+      const nextHopelessStreak =
+        oppHopelessAssessment === undefined
+          ? (game.hopelessStreak ?? 0)
+          : oppHopelessAssessment
+            ? (game.hopelessStreak ?? 0) + 1
+            : 0;
       const nextGame: ActiveGameRecord = {
         ...game,
         movesUci: [...game.movesUci, uci],
         moveClocksMs: [...game.moveClocksMs, moverClockAfter],
         whiteClockMs: nextW,
         blackClockMs: nextB,
+        hopelessStreak: nextHopelessStreak,
         updatedAt: Date.now(),
       };
 
@@ -434,6 +428,7 @@ export function GameScreen({
           parsed.from,
           parsed.to,
           parsed.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+          chosen.playerHopeless,
         );
         if (!ok) {
           // Emergency fallback to first legal move if engine somehow returned illegal UCI
@@ -445,6 +440,7 @@ export function GameScreen({
               first.from,
               first.to,
               first.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+              chosen.playerHopeless,
             );
           }
         }
@@ -505,6 +501,7 @@ export function GameScreen({
         playerOutcome: null,
         eloAfter: null,
         eloDelta: null,
+        hopelessStreak: 0,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -613,6 +610,9 @@ export function GameScreen({
   const playerClockMs = activeGame.playerColor === 'w' ? liveWhiteMs : liveBlackMs;
   const oppName = activeGame.opponentEngine === 'allie' ? 'Allie 2.2' : 'Stockfish';
   const isTimed = activeGame.timeControl !== 'untimed';
+  const canResign =
+    activeGame.status === 'playing' &&
+    canResignPosition(chess, activeGame.playerColor, activeGame.hopelessStreak ?? 0);
   const outcomeHeading =
     activeGame.playerOutcome === 'win'
       ? 'You Won'
@@ -666,7 +666,7 @@ export function GameScreen({
           </span>
         </div>
         <div className="player-strip-right">
-          {activeGame.status === 'playing' && (
+          {canResign && (
             <button
               type="button"
               className={`resign-btn${confirmResign ? ' confirming' : ''}`}

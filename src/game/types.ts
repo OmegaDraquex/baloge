@@ -56,6 +56,8 @@ export interface ActiveGameRecord {
   playerOutcome: GameOutcome | null;
   eloAfter: number | null;
   eloDelta: number | null;
+  /** Consecutive opponent turns where the engine assessed the player's win chance as hopeless. */
+  hopelessStreak?: number;
   createdAt: number;
   updatedAt: number;
 }

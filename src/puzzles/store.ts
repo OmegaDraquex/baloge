@@ -495,6 +495,7 @@ const ActiveGameSchema = z.object({
   playerOutcome: z.enum(['win', 'loss', 'draw']).nullable(),
   eloAfter: z.number().finite().nullable(),
   eloDelta: z.number().finite().nullable(),
+  hopelessStreak: z.number().int().min(0).optional(),
   createdAt: z.number().finite(),
   updatedAt: z.number().finite(),
 });

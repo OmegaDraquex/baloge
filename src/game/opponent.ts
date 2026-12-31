@@ -1,5 +1,6 @@
 import type { EngineCoordinator } from '../engine/coordinator.ts';
 import { getAllieModelStatus, pickAllieOpponentMove } from './allieOpponent.ts';
+import { isHopelessAllieWdl, isHopelessStockfishOppScore } from './resignGate.ts';
 import { pickStockfishOpponentMove } from './stockfishOpponent.ts';
 import { type ActiveGameRecord, getTimeControlSpec } from './types.ts';
 
@@ -7,6 +8,8 @@ export interface OpponentMoveResult {
   moveUci: string;
   targetThinkMs: number;
   usedFallbackStockfish?: boolean;
+  /** True when the engine's own assessment shows virtually zero win chance for the player. */
+  playerHopeless?: boolean;
 }
 
 export async function selectOpponentMove(params: {
@@ -37,6 +40,7 @@ export async function selectOpponentMove(params: {
       return {
         moveUci: res.moveUci,
         targetThinkMs: res.targetThinkMs,
+        playerHopeless: isHopelessAllieWdl(res.wdl),
       };
     }
     // Safe fallback if Allie model was removed or on Web preview
@@ -49,10 +53,15 @@ export async function selectOpponentMove(params: {
       remainingClockMs: botClockMs,
       signal,
     });
-    return { ...sf, usedFallbackStockfish: true };
+    return {
+      moveUci: sf.moveUci,
+      targetThinkMs: sf.targetThinkMs,
+      usedFallbackStockfish: true,
+      playerHopeless: isHopelessStockfishOppScore(sf.oppScore),
+    };
   }
 
-  return pickStockfishOpponentMove({
+  const sf = await pickStockfishOpponentMove({
     coordinator,
     fen,
     movesUci: game.movesUci,
@@ -61,4 +70,9 @@ export async function selectOpponentMove(params: {
     remainingClockMs: botClockMs,
     signal,
   });
+  return {
+    moveUci: sf.moveUci,
+    targetThinkMs: sf.targetThinkMs,
+    playerHopeless: isHopelessStockfishOppScore(sf.oppScore),
+  };
 }

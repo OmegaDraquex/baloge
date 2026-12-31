@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { uciScoreToCp } from '../core/evalMath.ts';
+import { type UciScore, uciScoreToCp } from '../core/evalMath.ts';
 import type { EngineCoordinator } from '../engine/coordinator.ts';
 import type { PvLine } from '../engine/types.ts';
 import type { TimeControlId } from './types.ts';
@@ -95,7 +95,7 @@ export async function pickStockfishOpponentMove(params: {
   timeControl: TimeControlId;
   remainingClockMs: number | null;
   signal?: AbortSignal;
-}): Promise<{ moveUci: string; targetThinkMs: number }> {
+}): Promise<{ moveUci: string; targetThinkMs: number; oppScore?: UciScore }> {
   const { coordinator, fen, movesUci, opponentElo, timeControl, remainingClockMs, signal } = params;
 
   const chess = new Chess(fen);
@@ -129,7 +129,7 @@ export async function pickStockfishOpponentMove(params: {
     );
     const mv = res.bestMove ?? res.lines[0]?.pv[0];
     if (!mv) throw new Error('Stockfish returned no move');
-    return { moveUci: mv, targetThinkMs };
+    return { moveUci: mv, targetThinkMs, oppScore: res.lines[0]?.score };
   }
 
   const cal = getLowEloCalibration(opponentElo);
@@ -150,5 +150,5 @@ export async function pickStockfishOpponentMove(params: {
     sampleMoveFromMultiPv(res.lines, cal.temperatureCp, cal.blunderFloorProb) ??
     res.bestMove ??
     `${legalMoves[0].from}${legalMoves[0].to}${legalMoves[0].promotion ?? ''}`;
-  return { moveUci: sampled, targetThinkMs };
+  return { moveUci: sampled, targetThinkMs, oppScore: res.lines[0]?.score };
 }

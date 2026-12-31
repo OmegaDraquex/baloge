@@ -120,7 +120,12 @@ export async function pickAllieOpponentMove(params: {
   moveClocksMs: (number | null)[];
   botSide: Color;
   temperature?: number;
-}): Promise<{ moveUci: string; targetThinkMs: number; elapsedMs: number }> {
+}): Promise<{
+  moveUci: string;
+  targetThinkMs: number;
+  elapsedMs: number;
+  wdl?: [number, number, number];
+}> {
   const clocksSec = params.moveClocksMs.map((ms) =>
     ms === null ? null : Math.max(0, Math.round(ms / 1000)),
   );
@@ -146,6 +151,7 @@ export async function pickAllieOpponentMove(params: {
     moveUci: res.move,
     targetThinkMs,
     elapsedMs: res.elapsedMs,
+    wdl: res.wdl,
   };
 }
 
