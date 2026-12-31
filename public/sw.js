@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baloge-pwa-v4';
+const CACHE_NAME = 'baloge-pwa-v5';
 const SHARE_CACHE = 'pgn-share-handoff-v1';
 const SHARE_KEY = '/__shared_pgn__';
 

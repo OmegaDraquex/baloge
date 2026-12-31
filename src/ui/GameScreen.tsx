@@ -113,6 +113,8 @@ function reasonLabel(reason: GameEndReason | null): string {
       return '50-move rule';
     case 'timeout':
       return 'Time';
+    case 'resignation':
+      return 'Resignation';
     default:
       return 'Game over';
   }
@@ -134,6 +136,8 @@ export function GameScreen({
   const [thinking, setThinking] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [confirmResign, setConfirmResign] = useState(false);
+  const resignTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Live clock display mirrors (flushed to activeGame on move / pause / tab switch)
   const [liveWhiteMs, setLiveWhiteMs] = useState<number | null>(activeGame?.whiteClockMs ?? null);
@@ -153,7 +157,18 @@ export function GameScreen({
     liveBlackRef.current = activeGame?.blackClockMs ?? null;
     setLiveWhiteMs(activeGame?.whiteClockMs ?? null);
     setLiveBlackMs(activeGame?.blackClockMs ?? null);
+    setConfirmResign(false);
+    if (resignTimerRef.current) {
+      clearTimeout(resignTimerRef.current);
+      resignTimerRef.current = null;
+    }
   }, [activeGame?.gameId, activeGame?.movesUci.length, activeGame?.status]);
+
+  useEffect(() => {
+    return () => {
+      if (resignTimerRef.current) clearTimeout(resignTimerRef.current);
+    };
+  }, []);
 
   const { chess, lastMove } = useMemo(
     () => (activeGame ? replayGame(activeGame.movesUci) : { chess: new Chess(), lastMove: null }),
@@ -520,6 +535,30 @@ export function GameScreen({
     return true;
   };
 
+  const handleResignClick = async () => {
+    const g = activeGameRef.current;
+    if (!g || g.status !== 'playing') return;
+
+    if (!confirmResign) {
+      setConfirmResign(true);
+      if (resignTimerRef.current) clearTimeout(resignTimerRef.current);
+      resignTimerRef.current = setTimeout(() => {
+        setConfirmResign(false);
+        resignTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+
+    if (resignTimerRef.current) {
+      clearTimeout(resignTimerRef.current);
+      resignTimerRef.current = null;
+    }
+    setConfirmResign(false);
+    oppAbortRef.current?.abort();
+    const res: '1-0' | '0-1' = g.playerColor === 'w' ? '0-1' : '1-0';
+    await finalizeGame(g, res, 'resignation', 'loss');
+  };
+
   const handleNewGame = async () => {
     oppAbortRef.current?.abort();
     await clearActiveGame();
@@ -626,15 +665,26 @@ export function GameScreen({
               : activeGame.playerEloAtStart}
           </span>
         </div>
-        {isTimed && (
-          <span
-            className={`game-clock${
-              activeGame.status === 'playing' && turn === activeGame.playerColor ? ' active' : ''
-            }${(playerClockMs ?? 0) < 30_000 ? ' low' : ''}`}
-          >
-            {formatClock(playerClockMs)}
-          </span>
-        )}
+        <div className="player-strip-right">
+          {activeGame.status === 'playing' && (
+            <button
+              type="button"
+              className={`resign-btn${confirmResign ? ' confirming' : ''}`}
+              onClick={() => void handleResignClick()}
+            >
+              {confirmResign ? 'Confirm resign?' : 'Resign'}
+            </button>
+          )}
+          {isTimed && (
+            <span
+              className={`game-clock${
+                activeGame.status === 'playing' && turn === activeGame.playerColor ? ' active' : ''
+              }${(playerClockMs ?? 0) < 30_000 ? ' low' : ''}`}
+            >
+              {formatClock(playerClockMs)}
+            </span>
+          )}
+        </div>
       </div>
 
       {moveError && (

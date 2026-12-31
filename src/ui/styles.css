@@ -819,6 +819,33 @@ button:disabled {
   gap: 8px;
 }
 
+.player-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.resign-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.resign-btn:active {
+  transform: scale(0.97);
+}
+
+.resign-btn.confirming {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(248, 113, 113, 0.12);
+}
+
 .player-name {
   font-size: 13.5px;
   font-weight: 600;

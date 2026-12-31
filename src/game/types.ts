@@ -32,7 +32,8 @@ export type GameEndReason =
   | 'threefold'
   | 'insufficient'
   | 'fifty_move'
-  | 'timeout';
+  | 'timeout'
+  | 'resignation';
 
 export type GameOutcome = 'win' | 'loss' | 'draw';
 

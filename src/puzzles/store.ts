@@ -482,7 +482,15 @@ const ActiveGameSchema = z.object({
   status: z.enum(['playing', 'finished']),
   result: z.enum(['1-0', '0-1', '1/2-1/2']).nullable(),
   endReason: z
-    .enum(['checkmate', 'stalemate', 'threefold', 'insufficient', 'fifty_move', 'timeout'])
+    .enum([
+      'checkmate',
+      'stalemate',
+      'threefold',
+      'insufficient',
+      'fifty_move',
+      'timeout',
+      'resignation',
+    ])
     .nullable(),
   playerOutcome: z.enum(['win', 'loss', 'draw']).nullable(),
   eloAfter: z.number().finite().nullable(),

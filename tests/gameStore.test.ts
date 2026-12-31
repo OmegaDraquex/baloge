@@ -67,5 +67,21 @@ describe('Game store persistence & backward-compatible backup', () => {
     await importBackupJson(json);
     expect(await getGameRating()).toEqual({ elo: 642, gamesPlayed: 3 });
     expect((await getActiveGame())?.gameId).toBe('g_test_1');
+
+    // Resigned finished game round-trips cleanly through Zod backup schema
+    const resigned: ActiveGameRecord = {
+      ...game,
+      status: 'finished',
+      result: '0-1',
+      endReason: 'resignation',
+      playerOutcome: 'loss',
+      eloAfter: 622,
+      eloDelta: -20,
+    };
+    await saveActiveGame(resigned);
+    const resignedJson = await exportBackupJson();
+    await clearActiveGame();
+    await importBackupJson(resignedJson);
+    expect((await getActiveGame())?.endReason).toBe('resignation');
   });
 });
