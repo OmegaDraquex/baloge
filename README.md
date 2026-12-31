@@ -7,7 +7,7 @@ A calm, minimal, dark-mode-only chess tactics & game trainer built with a portab
 <p align="center"><img src="docs/demo.webp" alt="Baloge FSRS-7 chess tactics and game trainer demo" width="320" /></p>
 
 ## Why Baloge?
-Most chess apps feel like noisy, stressful treadmills—packed with timers, guilt-inducing streaks, and random puzzles you forget five minutes later—instead of a calm place to actually fix your real mistakes. Baloge combines a distraction-free puzzle trainer and a full chess opponent in one offline app with zero clutter. You can play games against an AI tuned to play like a real human at your exact skill level (running locally on your device, no servers needed), and Baloge quietly turns your own real-game blunders into custom puzzles that teach practical, human moves rather than bizarre computer-only lines. Behind the scenes, an adaptive spaced-repetition scheduler brings puzzles back right before you're about to forget them, while pacing every session with easy warmups, varied patterns, and gentle breathers after tough or missed puzzles so improving at chess feels smooth, sustainable, and genuinely sticks.
+Baloge is a minimal offline chess app: play Allie, a human-like opponent running on your device, and drill your own blunders as spaced-repetition puzzles.
 
 ## Features
 
